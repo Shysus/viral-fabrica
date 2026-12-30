@@ -1,0 +1,5 @@
+#!/bin/bash
+# Atalho dos comandos da fabrica. Na primeira vez da sessao, instala o que falta.
+cd "$(dirname "$0")" || exit 1
+[ -x /opt/fabrica/bin/python ] && [ -f /opt/fabrica-vozes/pronto ] || bash preparar.sh || exit 1
+exec /opt/fabrica/bin/python -m fabrica "$@"

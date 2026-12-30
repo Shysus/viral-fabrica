@@ -1,0 +1,97 @@
+"""A receita do video: confere tudo antes de gastar tempo montando e explica cada erro."""
+import json
+
+from .base import Erro, TAMANHOS, TRABALHO, limpo, palavras
+from .cenas import TIPOS
+from .desenho import ENTRADAS, FILTROS, FUNDOS, LETRAS, contraste, cor
+from .trilha import CLIMAS, EFEITOS
+from .voz import escrito, vozes_de
+
+TRANSICOES = ('corte', 'fusao', 'empurra', 'clarao', 'escuro', 'zoom', 'sopro')
+PADRAO = {'fundo': '#0B1020', 'texto': '#F4F1E8', 'destaque': '#FFB400', 'apoio': '#2B4C7E', 'fonte_titulo': 'Anton', 'fonte_texto': 'Archivo', 'fonte_legenda': 'Archivo', 'fundo_tipo': 'luz', 'filtro': 'natural', 'grao': True, 'vinheta': True, 'legenda_maiuscula': True,
+          'legenda_posicao': 'baixo', 'legenda_cor': '#FFFFFF', 'legenda_fundo': None, 'texto_posicao': None, 'texto_alinhar': 'esquerda', 'texto_fundo': None, 'texto_caixa': 'normal', 'texto_entrada': 'sobe'}
+ESCOLHAS = {'legenda': ('palavra', 'frase', 'nenhuma'), 'legenda_posicao': ('baixo', 'meio'), 'texto_posicao': ('cima', 'centro', 'baixo', None), 'texto_alinhar': ('esquerda', 'centro'), 'texto_caixa': ('normal', 'alta'), 'texto_entrada': ENTRADAS}
+OBRIGATORIO = {'midia': [], 'titulo': ['texto'], 'numero': ['valor'], 'lista': ['itens'], 'barras': ['itens'], 'linha': ['pontos'], 'comparacao': ['esquerda', 'direita'], 'citacao': ['texto'], 'tempo': ['eventos'], 'desenho': []}
+
+
+def ler(caminho=None):
+    a = caminho or TRABALHO / 'receita.json'
+    if not a.exists():
+        raise Erro(f'Escreva a receita em {a}. O modelo esta em RECEITA.md.')
+    try:
+        return conferir(json.loads(a.read_text()))
+    except json.JSONDecodeError as e:
+        raise Erro(f'receita.json nao e um JSON valido: linha {e.lineno}, {e.msg}.') from None
+
+
+def conferir(r):
+    erros = []
+    formato = r.get('formato')
+    if formato not in TAMANHOS:
+        raise Erro('"formato" precisa ser "longo" ou "short".')
+    idioma = r.setdefault('idioma', 'pt')
+    vozes = vozes_de(idioma)[1]
+    r.setdefault('voz', vozes[0])
+    if r['voz'] not in vozes:
+        erros.append(f'a voz "{r["voz"]}" nao fala {idioma}; use {", ".join(vozes)}')
+    r['velocidade'] = float(r.get('velocidade', 1.0))
+    if not .75 <= r['velocidade'] <= 1.35:
+        erros.append('"velocidade" vai de 0.75 a 1.35')
+    e = r['estilo'] = {**PADRAO, 'legenda': 'palavra' if formato == 'short' else 'nenhuma', **r.get('estilo', {}), 'idioma': idioma}
+    for c in ('fundo', 'texto', 'destaque', 'apoio'):
+        cor(e[c])
+    if contraste(e['texto'], e['fundo']) < 4.5:
+        erros.append('o texto some no fundo: escolha cores com mais contraste entre "texto" e "fundo"')
+    if contraste(e['destaque'], e['fundo']) < 3:
+        erros.append('o destaque some no fundo: escolha uma cor mais clara ou mais escura')
+    for f in ('fonte_titulo', 'fonte_texto', 'fonte_legenda'):
+        if e[f] not in LETRAS:
+            erros.append(f'{f} "{e[f]}" nao existe; use {", ".join(LETRAS)}')
+    if e['fundo_tipo'] not in FUNDOS:
+        erros.append(f'fundo_tipo: use {", ".join(FUNDOS)}')
+    if e['filtro'] not in FILTROS:
+        erros.append(f'filtro: use {", ".join(FILTROS)}')
+    for k, validos in ESCOLHAS.items():
+        if e[k] not in validos:
+            erros.append(f'{k}: use {", ".join(x for x in validos if x)}')
+    for k in ('legenda_cor', 'legenda_fundo', 'texto_fundo'):
+        if e[k]:
+            cor(e[k])
+    if e['legenda_fundo'] and contraste(e['legenda_cor'], e['legenda_fundo']) < 4.5:
+        erros.append('a legenda some no fundo dela: mude legenda_cor ou legenda_fundo')
+    if e['texto_fundo'] and contraste(e['texto'], e['texto_fundo']) < 4.5:
+        erros.append('o letreiro some no texto_fundo: escolha cores com mais contraste')
+    m = r['musica'] = {'clima': 'calmo', 'volume': .5, **(r.get('musica') or {})}
+    if m['clima'] not in (*CLIMAS, 'nenhuma'):
+        erros.append(f'musica.clima: use {", ".join(CLIMAS)} ou nenhuma')
+    cenas = r.get('cenas') or []
+    if not 2 <= len(cenas) <= 200:
+        erros.append('a receita precisa ter de 2 a 200 cenas')
+    for i, c in enumerate(cenas, 1):
+        v = c.get('visual') or {}
+        if v.get('tipo') not in TIPOS:
+            erros.append(f'cena {i}: visual.tipo precisa ser {", ".join(TIPOS)}')
+        else:
+            erros += [f'cena {i}: falta "{k}" em visual ({v["tipo"]})' for k in OBRIGATORIO[v['tipo']] if v.get(k) in (None, '', [])]
+        c['fala'] = limpo(c.get('fala', ''))
+        if not c['fala'] and not c.get('dur'):
+            erros.append(f'cena {i}: precisa de "fala" ou de "dur" em segundos')
+        if len(palavras(c['fala'])) > 75:
+            erros.append(f'cena {i}: a fala tem {len(palavras(c["fala"]))} palavras; divida em cenas de ate 75, senao a imagem fica parada')
+        if c.get('transicao', 'corte') not in TRANSICOES:
+            erros.append(f'cena {i}: transicao: use {", ".join(TRANSICOES)}')
+        for s in c.get('sons', []):
+            if s.get('efeito') not in EFEITOS:
+                erros.append(f'cena {i}: efeito: use {", ".join(EFEITOS)}')
+    if erros:
+        raise Erro('Corrija a receita:\n- ' + '\n- '.join(erros[:25]))
+    return r
+
+
+def cortes(r):
+    """A mesma conta que o sistema faz: cada midia e cada pulo de enquadramento e' uma troca de imagem."""
+    return sum(max(1, len(c['visual'].get('midias') or []), int(c['visual'].get('pulos', 1))) for c in r['cenas'])
+
+
+def narracao(r):
+    return '\n'.join(escrito(c['fala']) for c in r['cenas'] if c['fala'])
