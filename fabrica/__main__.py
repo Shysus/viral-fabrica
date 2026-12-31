@@ -96,10 +96,19 @@ def pegar(_):
     if t['tipo'] == 'edicao':
         (TRABALHO / 'receita.json').write_text(json.dumps(t['receita'], ensure_ascii=False, indent=1))
         (TRABALHO / 'material.json').write_text(json.dumps({k: v for k, v in t['material'].items() if k not in ('narracao', 'cenas', 'roteiro')}, ensure_ascii=False, indent=1))
+    if t.get('partes'):
+        # A arte atual, para mudar a partir dela.
+        for nome, (w, h) in PECAS.items():
+            arte = (c.get('identidade') or {}).get(nome)
+            if arte:
+                (TRABALHO / f'atual-{nome}.svg').write_text(arte)
+                q = svg(arte, w, h)
+                cv2.imwrite(str(TRABALHO / f'atual-{nome}.jpg'), cv2.resize((q[..., :3] * (q[..., 3:] / 255.)).astype(np.uint8), (min(w, 1280), min(w, 1280) * h // w), interpolation=cv2.INTER_AREA))
     print(f'''Trabalho: {t["tipo"]} para o canal {c["nome"]}
 Nicho: {c["nicho"]} | Idioma: {c["idioma"]} | Pais: {c["pais"]} | Publico: {c.get("publico") or "nao informado"} | Tom: {c.get("tom") or "nao informado"}
 Formato: {t["formato"]}{"" if t["formato"] == "short" else f", cerca de {t['minutos']} minutos"}
 Pedido do dono: {t["pedido"] or "nenhum"}
+Partes a mudar: {f'so estas: {chr(44).join(t["partes"])}. A arte atual esta em atual-*.svg e atual-*.jpg' if t.get("partes") else "todas"}
 Instrucoes fixas do canal: {c["piloto"].get("instrucoes") or "nenhuma"}
 Voz preferida: {c["piloto"].get("voz") or "escolha a que combina com o canal"}
 Estilo visual ja definido: {"sim, em canal.piloto.estilo: repita" if c["piloto"].get("estilo") else "nao: crie a partir da identidade e guarde"}
@@ -247,7 +256,7 @@ def comparar(_):
 
 def ver(a):
     """Mostra uma peca da identidade como imagem."""
-    w, h = {'logo': (800, 800), 'banner': (2560, 1440), 'modeloDeThumb': (1280, 720)}[a.peca]
+    w, h = PECAS[a.peca]
     q = svg(ler('material.json').get(a.peca, ''), w, h)
     q = (q[..., :3] * (q[..., 3:] / 255.)).astype(np.uint8)
     if a.peca == 'banner':  # A faixa que aparece no celular e no computador.
@@ -336,29 +345,40 @@ def entregar(a):
         print('Aviso, ' + x)
 
 
+PARTE = {'logo': 'foto', 'marcaDagua': 'marca', 'banner': 'banner', 'modeloDeThumb': 'thumb'}
+PECAS = {'logo': (800, 800), 'marcaDagua': (800, 800), 'banner': (2560, 1440), 'modeloDeThumb': (1280, 720)}
+
+
 def identidade(t):
-    m = ler('material.json')
+    partes, novo = t.get('partes') or [], ler('material.json')
+    # Num pedido de partes, o material traz so' o que muda. O resto e' o que o canal ja' tem.
+    m = {**(t['canal'].get('identidade') or {}), **novo} if partes else novo
     base, saida = f'/trabalho/{t["id"]}', TRABALHO / 'saida'
     saida.mkdir(parents=True, exist_ok=True)
     pecas = {}
-    for nome, (w, h) in {'logo': (800, 800), 'banner': (2560, 1440), 'modeloDeThumb': (1280, 720)}.items():
-        q = svg(m.get(nome, ''), w, h)
-        pecas[nome] = q
-    sistema.pedir('POST', f'{base}/identidade', {'material': {k: v for k, v in m.items() if k != 'estiloDosVideos'}})
-    cheia = pecas['banner']
-    chapa = (cheia[..., :3] * (cheia[..., 3:] / 255.)).astype(np.uint8)
-    banner = cv2.imencode('.jpg', chapa, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()
-    marca = cv2.imencode('.png', cv2.resize(pecas['logo'], (300, 300), interpolation=cv2.INTER_AREA))[1].tobytes()
+    for nome, (w, h) in PECAS.items():
+        if (partes and PARTE[nome] not in partes) or (nome == 'marcaDagua' and not m.get(nome)):
+            continue
+        pecas[nome] = svg(m.get(nome, ''), w, h)
+    sistema.pedir('POST', f'{base}/identidade', {'material': {k: v for k, v in novo.items() if k != 'estiloDosVideos'}})
+    fazer = {}
+    if not partes or 'textos' in partes:
+        fazer['textos'] = lambda: sistema.pedir('POST', f'{base}/identidade/textos', {'descricao': m['descricaoDoCanal'], 'palavras': m['palavrasChave']})
+    if 'banner' in pecas:
+        chapa = (pecas['banner'][..., :3] * (pecas['banner'][..., 3:] / 255.)).astype(np.uint8)
+        banner = cv2.imencode('.jpg', chapa, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()
+        fazer['banner'] = lambda: sistema.pedir('POST', f'{base}/identidade/banner', bruto=banner, cabecalhos={'content-type': 'image/jpeg'})
+    if not partes or 'marca' in partes:
+        marca = cv2.imencode('.png', cv2.resize(pecas['marcaDagua'] if 'marcaDagua' in pecas else pecas['logo'], (300, 300), interpolation=cv2.INTER_AREA))[1].tobytes()
+        fazer['marca'] = lambda: sistema.pedir('POST', f'{base}/identidade/marca', bruto=marca, cabecalhos={'content-type': 'image/png'})
     avisos = []
-    for nome, chamada in {'textos': lambda: sistema.pedir('POST', f'{base}/identidade/textos', {'descricao': m['descricaoDoCanal'], 'palavras': m['palavrasChave']}),
-                          'banner': lambda: sistema.pedir('POST', f'{base}/identidade/banner', bruto=banner, cabecalhos={'content-type': 'image/jpeg'}),
-                          'marca': lambda: sistema.pedir('POST', f'{base}/identidade/marca', bruto=marca, cabecalhos={'content-type': 'image/png'})}.items():
+    for nome, chamada in fazer.items():
         try:
             chamada()
         except Erro as e:
             avisos.append(f'{nome}: {e}')
-    if m.get('estiloDosVideos'):
-        sistema.pedir('POST', f'{base}/estilo', {'estilo': m['estiloDosVideos']})
+    if novo.get('estiloDosVideos') and (not partes or 'visual' in partes):
+        sistema.pedir('POST', f'{base}/estilo', {'estilo': novo['estiloDosVideos']})
     sistema.pedir('POST', f'{base}/fim', {})
     print('Identidade aplicada no canal. Trabalho concluido.')
     for x in avisos:
@@ -389,7 +409,7 @@ def main():
     x.add_argument('cenas', nargs='*', type=int)
     x.set_defaults(f=previa)
     x = s.add_parser('ver', help='mostra uma peca da identidade')
-    x.add_argument('peca', choices=['logo', 'banner', 'modeloDeThumb'])
+    x.add_argument('peca', choices=list(PECAS))
     x.set_defaults(f=ver)
     s.add_parser('comparar', help='compara a receita com a ficha de edicao').set_defaults(f=comparar)
     s.add_parser('montar', help='monta o video inteiro').set_defaults(f=montar)

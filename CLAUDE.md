@@ -78,12 +78,13 @@ O pedido do dono está em `pedido`; a receita e o material atuais já estão em 
 O dono quer a **mesma linguagem visual** do canal de referência. Abra `referencia.jpg` e as amostras, se houver, e descreva para si: composição das thumbnails (onde fica o texto, quantas palavras, letra, contorno, tratamento da foto, cores, setas ou molduras), paleta, tipo de logo, organização do banner. Refaça essa linguagem com nome, símbolo, desenho e palavras próprios. Não reproduza o logo, o mascote, o nome nem uma thumbnail específica: isso derruba o canal por direito autoral ou por se passar por outro. Com amostra de vídeo, inclua também `fichaDeEdicao`, no formato da parte Estudo: ela vale para todos os vídeos do canal. Sem referência, crie a partir do nicho. Escreva `trabalho/material.json`:
 ```json
 { "analise": "...", "nomes": ["3 a 5 nomes"], "descricaoDoCanal": "até 1.000 caracteres", "palavrasChave": ["10 a 20"], "paleta": [{ "nome": "Fundo", "cor": "#0B1020" }],
-  "tipografia": "fontes e uso", "estilo": "direção visual", "tom": "tom de voz", "logo": "<svg 800x800>", "banner": "<svg 2560x1440>", "modeloDeThumb": "<svg 1280x720>",
+  "tipografia": "fontes e uso", "estilo": "direção visual", "tom": "tom de voz", "logo": "<svg 800x800>", "marcaDagua": "<svg 800x800, fundo transparente>", "banner": "<svg 2560x1440>", "modeloDeThumb": "<svg 1280x720>",
   "formulasDeTitulo": ["fórmula, com exemplo"], "pilares": ["3 a 5"], "primeirosVideos": ["10 ideias"], "estiloDosVideos": { "fundo": "#0B1020", "...": "os mesmos campos de estilo da receita, mais voz e clima" } }
 ```
-- Banner: o que importa cabe no centro, em 1546x423. Logo: um símbolo que se entende a 40 pixels, sem texto miúdo; ele também vira a marca-d'água.
+- Banner: o que importa cabe no centro, em 1546x423. Logo: um símbolo que se entende a 40 pixels, sem texto miúdo; é a foto de perfil. `marcaDagua` é o mesmo símbolo simplificado, sem fundo, para o canto dos vídeos; se faltar, vale o logo.
 - SVG completo, com `xmlns`, fontes desta lista de `RECEITA.md`, sem script nem arquivo externo.
-- `bash fab entregar` aplica no canal. Antes, transforme em imagem e olhe: `bash fab ver logo`, `bash fab ver banner`, `bash fab ver modeloDeThumb`.
+- **Pedido de partes.** Se `trabalho.json` traz `partes` (`foto`, `banner`, `marca`, `textos`, `thumb`, `visual`), o dono gosta do resto. Parta de `canal.identidade`, que tem a arte atual em SVG, mude só o que foi pedido, mantenha cores, símbolo e letra coerentes, e escreva em `material.json` apenas os campos daquela parte: foto = `logo`; banner = `banner`; marca = `marcaDagua`; textos = `descricaoDoCanal`, `palavrasChave` e, se pedido, `nomes`; thumb = `modeloDeThumb`; visual = `paleta`, `tipografia`, `estilo`, `tom` e `estiloDosVideos`.
+- `bash fab entregar` aplica no canal. Antes, transforme em imagem e olhe: `bash fab ver logo`, `bash fab ver marcaDagua`, `bash fab ver banner`, `bash fab ver modeloDeThumb`.
 
 ## Regras que não mudam
 
