@@ -9,6 +9,7 @@ from multiprocessing import get_context
 import cv2
 import numpy as np
 
+from . import animacao
 from .base import Erro, QUADROS, TAMANHOS, TAXA, TRABALHO, ffmpeg
 from .cenas import Cena, enquadrar
 from .desenho import suave
@@ -22,14 +23,16 @@ def tempos(r, avisar=None):
     """Quanto dura cada cena: a fala manda. Guarda a hora de cada palavra no video inteiro."""
     linha, t = [], 0.
     for i, c in enumerate(r['cenas']):
-        palavras, falado = [], 0.
+        palavras, falado, extra = [], 0., {}
         if c['fala']:
             audio, palavras = falar(c['fala'], c.get('voz', r['voz']), r['idioma'], float(c.get('velocidade', r['velocidade'])))
             falado = len(audio) / 24_000
+            if c['visual']['tipo'] in ('cena3d', 'cena2d'):
+                extra = {'boca': animacao.boca(audio, falado, ANTES)}
             palavras = [{'p': p['p'], 'de': p['de'] + ANTES, 'ate': p['ate'] + ANTES} for p in palavras]
         dur = max(falado + ANTES + float(c.get('pausa', .3)) if falado else 0, float(c.get('dur', 0)), .8)
         n0, n1 = round(t * QUADROS), round((t + dur) * QUADROS)
-        linha.append({'inicio': n0 / QUADROS, 'dur': (n1 - n0) / QUADROS, 'quadros': n1 - n0, 'palavras': palavras})
+        linha.append({'inicio': n0 / QUADROS, 'dur': (n1 - n0) / QUADROS, 'quadros': n1 - n0, 'palavras': palavras, **extra})
         t += dur
         if avisar:
             avisar(i + 1, len(r['cenas']))
@@ -57,7 +60,7 @@ def _acabamento(r):
 
 
 def _abrir_cena(r, linha, i):
-    return Cena(r['cenas'][i], r['estilo'], r['formato'], linha[i]['palavras'], linha[i]['dur'], i)
+    return Cena(r['cenas'][i], r['estilo'], r['formato'], linha[i]['palavras'], linha[i]['dur'], i, r, linha[i])
 
 
 def _transicao(nome, antes, q, p):
@@ -116,7 +119,7 @@ def _marca(r, linha, i):
     c = [r['cenas'][i], linha[i]]
     if i and r['cenas'][i].get('transicao', 'corte') != 'corte':
         c += [r['cenas'][i - 1], linha[i - 1]]
-    return hashlib.sha256(json.dumps([c, r['estilo'], r['formato'], i, 2], sort_keys=True).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([c, r['estilo'], r['formato'], i, 3, r.get('mundo2d') if r['cenas'][i]['visual']['tipo'] == 'cena2d' else '', r.get('animacao')], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _dobrar(a):
@@ -165,7 +168,7 @@ def sonorizar(r, linha, saida, semente):
         (pasta / nome).unlink()
 
 
-def montar(r, avisar=print, semente=''):
+def montar(r, avisar=print, semente='', prazo=None):
     pasta = TRABALHO / 'saida'
     prontas = TRABALHO / 'cenas'
     for p in (pasta, prontas):
@@ -173,6 +176,7 @@ def montar(r, avisar=print, semente=''):
     linha = tempos(r)
     total = linha[-1]['inicio'] + linha[-1]['dur']
     avisar(f'Narracao pronta: {total / 60:.1f} min em {len(linha)} cenas.')
+    r = animacao.preparar(r, linha, avisar, prazo)
     arquivos = [prontas / f'{i:03}-{_marca(r, linha, i)}.mp4' for i in range(len(linha))]
     tarefas = [(r, linha, i, a) for i, a in enumerate(arquivos) if not a.exists()]
     if len(tarefas) < len(linha):
@@ -199,7 +203,8 @@ def montar(r, avisar=print, semente=''):
 
 def previa(r, cenas=None):
     """Uma folha com dois momentos de cada cena, para olhar antes de montar o video inteiro."""
-    linha, dar, miudos = tempos(r), _acabamento(r), []
+    linha, dar, miudos, momentos = tempos(r), _acabamento(r), [], (.12, .45, .78, .97)
+    r = animacao.preparar(r, linha, so=None if cenas is None else set(cenas), momentos=momentos)
     W, H = TAMANHOS[r['formato']]
     w = 480 if W > H else 270
     h = round(w * H / W)
@@ -208,10 +213,11 @@ def previa(r, cenas=None):
             c = _abrir_cena(r, linha, i)
         except Erro as e:
             raise Erro(str(e) if str(e).startswith('cena') else f'cena {i + 1}: {e}') from None
-        for f in (.45, .93):
+        # Animacao se confere em movimento: quatro instantes em vez de dois.
+        for k_, f in enumerate(momentos if r['cenas'][i]['visual']['tipo'] in ('cena3d', 'cena2d') else (.45, .93)):
             q = cv2.resize(dar(c.quadro(linha[i]['dur'] * f), 0), (w, h), interpolation=cv2.INTER_AREA)
             cv2.rectangle(q, (0, 0), (74, 26), (0, 0, 0), -1)
-            cv2.putText(q, f'{i + 1}{"a" if f < .5 else "b"}', (6, 19), cv2.FONT_HERSHEY_SIMPLEX, .6, (255, 255, 255), 1, cv2.LINE_AA)
+            cv2.putText(q, f'{i + 1}{"abcd"[k_]}', (6, 19), cv2.FONT_HERSHEY_SIMPLEX, .6, (255, 255, 255), 1, cv2.LINE_AA)
             miudos.append(q)
     colunas, folhas = 4 if W > H else 8, []
     por_folha = colunas * (6 if W > H else 3)

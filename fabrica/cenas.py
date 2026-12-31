@@ -5,10 +5,11 @@ import re
 import cv2
 import numpy as np
 
+from .animacao import Tela2D, Tela3D
 from .base import Erro, TAMANHOS, TRABALHO, limpo, simples
 from .desenho import Camada, colar, filtrar, fonte, fundo, retangulo, rgba_para_camada, suave, svg, texto
 
-TIPOS = ('midia', 'titulo', 'numero', 'lista', 'barras', 'linha', 'comparacao', 'citacao', 'tempo', 'desenho')
+TIPOS = ('midia', 'titulo', 'numero', 'lista', 'barras', 'linha', 'comparacao', 'citacao', 'tempo', 'desenho', 'cena3d', 'cena2d')
 MOVIMENTOS = ('aproxima', 'afasta', 'esquerda', 'direita', 'parado')
 
 
@@ -92,7 +93,8 @@ class Trecho:
 
 
 class Cena:
-    def __init__(self, spec, estilo, formato, palavras, dur, indice):
+    def __init__(self, spec, estilo, formato, palavras, dur, indice, receita=None, linha=None):
+        self.receita, self.linha = receita, linha
         self.s, self.e, self.dur, self.palavras, self.indice, self.short = spec, estilo, dur, palavras, indice, formato == 'short'
         self.W, self.H = TAMANHOS[formato]
         W, H = self.W, self.H
@@ -397,6 +399,18 @@ class Cena:
             deriva = {'esquerda': (-passo, 0), 'direita': (passo, 0), 'sobe': (0, -passo), 'desce': (0, passo)}.get(mov, (0, 0))
             zoom = {'aproxima': .011 * prof, 'afasta': -.006 * prof}.get(mov, 0.)
             self.camadas.append(Camada(img, self.W / 2, self.H / 2, self.hora(c.get('quando'), 0 if k == 0 else .12 * k), 'fixo' if cheia else c.get('entrada', 'surge'), .6, zoom=zoom, deriva=deriva, giro=float(c.get('giro', 0))))
+
+    def _cena3d(self, v):
+        self.fundo = Tela3D(v, self.W, self.H).quadro
+
+    def _cena2d(self, v):
+        def foto(id):
+            a = arquivo_de(id)
+            q = cv2.VideoCapture(str(a)).read()[1] if a.suffix == '.mp4' else cv2.imread(str(a), cv2.IMREAD_COLOR)
+            if q is None:
+                raise Erro(f'A midia "{id}" nao abre. Baixe outra.')
+            return q
+        self.fundo = Tela2D(v, self.receita, self.linha, self.W, self.H, foto).quadro
 
     # ----- legenda palavra por palavra -----
     def _legenda(self, modo):

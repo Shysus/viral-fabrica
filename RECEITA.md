@@ -45,6 +45,8 @@
 | `comparacao` | `titulo`, `esquerda: { "titulo", "itens" }`, `direita` |
 | `citacao` | `texto`, `autor`, `destaque` (só frase real, com autor conferido) |
 | `tempo` | `titulo`, `eventos: [{ "data", "texto", "quando" }]` 2 a 5 |
+| `cena3d` | `arquivo: "cena1.py"`, `quadros`, `qualidade`. Animação 3D: veja abaixo |
+| `cena2d` | `arquivo: "cena1.py"`, `quadros`, `pixel`. Animação 2D: veja abaixo |
 | `desenho` | `camadas: [{ "svg", "entrada", "quando", "movimento", "profundidade", "giro" }]` até 8, de trás para a frente |
 
 Todo visual que não é `midia` aceita `fundo`: um fundo_tipo, ou `{ "midia": "f456" }` para uma imagem escurecida atrás.
@@ -52,3 +54,58 @@ Todo visual que não é `midia` aceita `fundo`: um fundo_tipo, ou `{ "midia": "f
 **desenho.** Cada camada é um SVG do quadro inteiro: `viewBox="0 0 1920 1080"` no longo, `0 0 1080 1920` no Short. A primeira costuma ser o cenário; as da frente andam mais. `entrada`: surge, sobe, desce, esquerda, direita, cresce, cortina, fixo. `movimento`: aproxima, afasta, esquerda, direita, sobe, desce. Formas cheias, poucas cores da paleta, volume com 2 ou 3 tons e degradês, detalhes que contam a história. `{{midia:f456}}` dentro de um `<image href="...">` usa uma foto baixada.
 
 **Área livre.** No Short, os 38% de baixo e a faixa direita são da legenda e dos botões do YouTube: ponha o importante acima. No longo, `texto` fica embaixo à esquerda.
+
+# Cenas animadas
+
+O código fica em arquivos ao lado da receita: um por cena, mais um de elenco para todas. Na receita: `"mundo3d": "mundo3d.py"` ou `"mundo2d": "mundo2d.py"`, e na cena `"visual": { "tipo": "cena3d", "arquivo": "cena1.py" }`. Legenda, `texto`, `sons`, `transicao` e vozes funcionam por cima, como em qualquer cena. `"animacao": { "quadros": 24, "qualidade": "normal" }` vale para o vídeo todo: `quadros` 8, 10, 12, 15, 24 ou 30 por segundo (12 dá o jeito de desenho feito à mão e metade do trabalho); `qualidade` rapida, normal, alta (só 3D).
+
+Em todo código de cena existem `dur` (segundos da cena), `palavras`, `cores` (fundo, texto, destaque, apoio) e `quando('palavra')`, o segundo em que ela é dita. Amarre a ação à fala com `quando`. Diálogo: uma cena por fala, com `"voz"` própria, e só quem fala recebe `.falar()`.
+
+**Direção.** Comece a cena com algo já acontecendo. Todo personagem tem uma ação e uma expressão que muda com a fala. Exagere: surpresa grande, queda, pulo, objeto que voa. Um close na reação vale mais que um plano aberto parado. No Short, o rosto fica no terço de cima ou no meio, porque a legenda ocupa a altura de 70%.
+
+## cena3d
+
+Medidas em metros: x para a direita, y para o fundo, z para cima. A câmera fica em y negativo. Um adulto tem 2,3 de altura. O código monta tudo uma vez; os movimentos são listas `[(segundo, valor), ...]`.
+
+```python
+# mundo3d.py
+visual('boneco')            # boneco, massinha, cartoon, lowpoly, realista
+def ana(pos=(0, 0, 0), **k):
+    return Personagem(pos, pele='#E8A87C', cabelo='#5A2D1A', penteado='longo', roupa='#F2B632', calca='#3B5BA5', altura=2.1, cabeca=1.15, **k)
+# cena1.py
+luz('tarde'); chao('#8CC56A'); arvore((-3, 3, 0)); casa((2, 6, 0))
+a = ana().ir([(0, (-3, 0)), (1.4, (0, 0))]).falar(1.4).expressao([(0, 'feliz'), (quando('sumiu'), 'surpreso')]).gesto([(1.4, 'explica')])
+camera((0, -6, 1.7), (0, 0, 1.3), 45)
+corte(quando('sumiu') - .1, (0.3, -2.4, 1.9), (0, 0, 1.8), 45, ate_pos=(0, -1.9, 1.9))
+```
+
+- **`Personagem(pos, pele, cabelo, penteado, roupa, calca, sapato, corpo, altura, cabeca, virado, manga, saia, detalhe, acessorios, rosto)`** penteado: curto, topete, espetado, franja, longo, coque, rabo, chanel, cacheado, careca. corpo: normal, gordo, magro, forte, crianca, palito. `cabeca` 0.7 (quase real) a 1.6 (cabeçudo). acessorios: oculos, bone, chapeu, coroa, barba, gravata, capa. `rosto` é um dicionário com as opções de `Rosto`. Prenda algo na mão com `pai=a.mao_d`, na cabeça com `pai=a.cabeca`.
+  - `.ir([(t, (x, y))])` anda ou corre pela velocidade; `.falar(de, ate)`; `.expressao(...)`: neutro, feliz, triste, bravo, surpreso, medo, desconfiado, cansado, animado, nojo, dormindo; `.gesto(...)`: parado, acena, aponta, aponta_lado, aponta_cima, abertos, cintura, pensa, comemora, segura, explica, cabeca, cruza, desanima; `.olhar([(t, (1, 0))])`; `.virar([(t, graus)])`; `.pular(t1, t2)`; `.sentar(altura)`.
+- **`Rosto(objeto, raio=(rx, ry, rz), olho, distancia, altura, pupila, iris, sobrancelha, boca, estilo='grande' ou 'ponto', nariz, cilios)`** põe um rosto vivo em qualquer forma arredondada: fruta, bicho, planeta, eletrodoméstico. Tem `.falar`, `.expressao` e `.olhar`. É a base dos vídeos de objetos falantes.
+- **Formas:** `esfera(pos, tam ou (rx, ry, rz), cor)`, `caixa(pos, (x, y, z), cor, canto=)`, `cilindro(pos, raio, altura, cor, topo=)`, `capsula(a, b, raio, cor)`, `torno([(raio, z), ...], pos, cor)` para tudo que é redondo em volta de um eixo, `massa([(x, y, z, raio), ...], cor)` funde bolas em corpos orgânicos, `tubo(pontos, raio, cor)`, `recorte([(x, z), ...], espessura, pos, cor)`, `texto3d('...', pos, tam, cor)`, `malha(pontos, faces, cor)`. Todas aceitam `tipo` (fosco, plastico, massinha, tecido, pele, metal, vidro, madeira, luz) e `pai`. `ponto(pos)` cria um eixo invisível para agrupar. `repetir(objeto, lugares)` faz cópias leves.
+- **Movimento:** `mover(o, lista, jeito)`, `girar(o, lista em graus, jeito)`, `escalar(o, lista, jeito)`, `flutuar(o)`; jeito: suave, linear, elastico, degrau. Qualquer outra coisa: `@a_cada_quadro` em uma função que recebe `t`.
+- **Mundo:** `luz(clima)`: dia, tarde, noite, nublado, estudio, drama, neon; `ceu(cima, baixo)`, `sol(altura, lado, forca, cor)`, `lampada(pos, forca, cor, tam, alvo)`, `neblina()`, `chao(cor)`, `fundo_infinito(cor)`, `sala(parede, piso, altura=)`, `arvore`, `nuvem`, `montanhas`, `casa`, `predio`, `mesa`, `cadeira`.
+- **Câmera:** `camera(pos, alvo, lente, foco=, abertura=)` abre a cena; `corte(t, pos, alvo, lente, ate_pos=, ate_alvo=, ate_lente=)` troca de plano, e cada um conta como corte no ritmo; `abertura` 2.8 a 5 desfoca o fundo; `balanco(.02)` é câmera na mão. A lente vale para o lado maior do quadro.
+- `bpy` e `math` estão disponíveis: modele, crie materiais e mude o que quiser. Só não renderize nem leia arquivos.
+- **Peso:** cada quadro leva de 1 a 4 segundos. Prefira cenários enxutos, bem iluminados, a muitos objetos. Confira na prévia se nada atravessa nada, se o rosto está livre e se a parede cobre o quadro até em cima (no Short, `sala(altura=9)`).
+
+## cena2d
+
+O arquivo define `quadro(t)`, que devolve SVG (sem a etiqueta `<svg>`), em pixels do quadro: 1920x1080 ou 1080x1920, y para baixo. Personagens e listas são criados fora da função.
+
+```python
+# mundo2d.py
+def leo(x, y, **k): return Boneco(x, y, altura=700, estilo='contorno', cabelo='#5A2D1A', penteado='topete', roupa='#7C4DFF', **k)
+# cena1.py
+a = leo(200, 940).ir([(0, 200), (1.6, 900)]).falar(1.6).expressao([(0, 'feliz'), (quando('caiu'), 'medo')])
+def quadro(t):
+    return ceu() + colinas() + casa(1400, 800) + a.desenho(t) + (balao(1000, 160, 'Socorro!') if t > quando('caiu') else '')
+def camera(t): return entre([(0, (1, 960, 540)), (dur, (1.15, 900, 600))], t)   # opcional: zoom e centro
+```
+
+- **`Boneco(x, y, altura, estilo, pele, cabelo, penteado, roupa, calca, sapato, traco, corpo, cabeca, saia, acessorios, olhos, virado)`** com os pés em (x, y). estilo: plano, contorno, palito, papel. Mesmas ações do 3D (`ir`, `falar`, `expressao`, `gesto`, `olhar`, `pular`, `sentar`), e `a.desenho(t)` dentro de `quadro`. acessorios: oculos, bone, chapeu, coroa, barba, gravata.
+- **Formas:** `circulo(x, y, r, cor, traco, grossura, ry=)`, `retangulo(x, y, w, h, cor, raio)`, `forma(d, cor)`, `poligono(pontos, cor)`, `linha(pontos, cor, grossura)`, `mancha(x, y, r, cor)`, `texto(s, x, y, tam, cor, fonte)`, `balao(x, y, frase)`, `foto('f123', x, y, w, h)`, `degrade(nome, de, ate)`. `grupo(conteudo, x, y, giro, escala, eixo, opacidade)` move tudo junto. SVG escrito à mão também vale.
+- **Tempo:** `passou(t, de, leva, jeito)` vai de 0 a 1; `entre([(t, valor), ...], t, jeito)`; `voz(t)` é a força da voz agora. jeito: suave, linear, elastico, rapido, degrau.
+- **Desenho à mão:** `desenhar(d, p, cor, grossura, preencher=, tremer=)` traça o caminho até `p` (0 a 1), e `mao(*ponta(d, p))` põe a mão com a caneta na ponta. **Colagem:** `sombra_de_papel(conteudo)` e `papel(cor, linhas)`.
+- **Cenários:** `ceu`, `colinas`, `nuvem`, `arvore`, `casa`, `predios`, `papel`.
+- Para trocar de plano dentro da cena, desenhe outra coisa a partir de um segundo e diga na receita `"pulos": 3`, o total de planos, para o ritmo contar certo.

@@ -1,5 +1,6 @@
 """A receita do video: confere tudo antes de gastar tempo montando e explica cada erro."""
 import json
+import re
 
 from .base import Erro, TAMANHOS, TRABALHO, limpo, palavras
 from .cenas import TIPOS
@@ -11,7 +12,8 @@ TRANSICOES = ('corte', 'fusao', 'empurra', 'clarao', 'escuro', 'zoom', 'sopro')
 PADRAO = {'fundo': '#0B1020', 'texto': '#F4F1E8', 'destaque': '#FFB400', 'apoio': '#2B4C7E', 'fonte_titulo': 'Anton', 'fonte_texto': 'Archivo', 'fonte_legenda': 'Archivo', 'fundo_tipo': 'luz', 'filtro': 'natural', 'grao': True, 'vinheta': True, 'legenda_maiuscula': True,
           'legenda_posicao': 'baixo', 'legenda_cor': '#FFFFFF', 'legenda_fundo': None, 'texto_posicao': None, 'texto_alinhar': 'esquerda', 'texto_fundo': None, 'texto_caixa': 'normal', 'texto_entrada': 'sobe'}
 ESCOLHAS = {'legenda': ('palavra', 'frase', 'nenhuma'), 'legenda_posicao': ('baixo', 'meio'), 'texto_posicao': ('cima', 'centro', 'baixo', None), 'texto_alinhar': ('esquerda', 'centro'), 'texto_caixa': ('normal', 'alta'), 'texto_entrada': ENTRADAS}
-OBRIGATORIO = {'midia': [], 'titulo': ['texto'], 'numero': ['valor'], 'lista': ['itens'], 'barras': ['itens'], 'linha': ['pontos'], 'comparacao': ['esquerda', 'direita'], 'citacao': ['texto'], 'tempo': ['eventos'], 'desenho': []}
+OBRIGATORIO = {'midia': [], 'titulo': ['texto'], 'numero': ['valor'], 'lista': ['itens'], 'barras': ['itens'], 'linha': ['pontos'], 'comparacao': ['esquerda', 'direita'], 'citacao': ['texto'], 'tempo': ['eventos'], 'desenho': [], 'cena3d': ['codigo'], 'cena2d': ['codigo']}
+MUNDOS = {'cena3d': 'mundo3d', 'cena2d': 'mundo2d'}
 
 
 def ler(caminho=None):
@@ -19,9 +21,48 @@ def ler(caminho=None):
     if not a.exists():
         raise Erro(f'Escreva a receita em {a}. O modelo esta em RECEITA.md.')
     try:
-        return conferir(json.loads(a.read_text()))
+        return conferir(juntar(json.loads(a.read_text())))
     except json.JSONDecodeError as e:
         raise Erro(f'receita.json nao e um JSON valido: linha {e.lineno}, {e.msg}.') from None
+
+
+def juntar(r):
+    """O codigo das cenas fica em arquivos .py ao lado da receita; aqui ele entra nela, para o video poder ser refeito depois."""
+    def abrir(nome, onde):
+        a = TRABALHO / str(nome)
+        if a.parent != TRABALHO or a.suffix != '.py' or not a.exists():
+            raise Erro(f'{onde}: o arquivo "{nome}" nao existe em {TRABALHO}.')
+        return a.read_text()
+    for m in MUNDOS.values():
+        if str(r.get(m) or '').endswith('.py') and '\n' not in r[m]:
+            r[m] = abrir(r[m], m)
+    for i, c in enumerate(r.get('cenas') or [], 1):
+        v = c.get('visual') or {}
+        if v.get('arquivo') and v.get('tipo') in MUNDOS:
+            v['codigo'] = abrir(v.pop('arquivo'), f'cena {i}')
+    return r
+
+
+def separar(r):
+    """O caminho de volta: poe cada codigo em um arquivo, para editar com conforto."""
+    for m in MUNDOS.values():
+        if r.get(m):
+            (TRABALHO / f'{m}.py').write_text(r[m])
+            r[m] = f'{m}.py'
+    for i, c in enumerate(r.get('cenas') or [], 1):
+        v = c.get('visual') or {}
+        if v.get('codigo'):
+            (TRABALHO / f'cena-{i:02}.py').write_text(v.pop('codigo'))
+            v['arquivo'] = f'cena-{i:02}.py'
+    return r
+
+
+def _codigo(codigo, nome):
+    try:
+        compile(codigo, nome, 'exec')
+    except SyntaxError as e:
+        return [f'{nome}: {e.msg}, linha {e.lineno}: {(e.text or "").strip()[:80]}']
+    return []
 
 
 def conferir(r):
@@ -64,6 +105,13 @@ def conferir(r):
     m = r['musica'] = {'clima': 'calmo', 'volume': .5, **(r.get('musica') or {})}
     if m['clima'] not in (*CLIMAS, 'nenhuma'):
         erros.append(f'musica.clima: use {", ".join(CLIMAS)} ou nenhuma')
+    an = r.get('animacao') or {}
+    if an.get('quadros') is not None and an['quadros'] not in (8, 10, 12, 15, 24, 30):
+        erros.append('animacao.quadros: use 8, 10, 12, 15, 24 ou 30 por segundo')
+    if an.get('qualidade') not in (None, 'rapida', 'normal', 'alta'):
+        erros.append('animacao.qualidade: use rapida, normal ou alta')
+    for m in MUNDOS.values():
+        erros += _codigo(r.get(m) or '', m)
     cenas = r.get('cenas') or []
     if not 2 <= len(cenas) <= 200:
         erros.append('a receita precisa ter de 2 a 200 cenas')
@@ -73,6 +121,10 @@ def conferir(r):
             erros.append(f'cena {i}: visual.tipo precisa ser {", ".join(TIPOS)}')
         else:
             erros += [f'cena {i}: falta "{k}" em visual ({v["tipo"]})' for k in OBRIGATORIO[v['tipo']] if v.get(k) in (None, '', [])]
+        if v.get('codigo') and v.get('tipo') in MUNDOS:
+            erros += _codigo(v['codigo'], f'cena {i}')
+            if v['tipo'] == 'cena3d':  # Cada corte() da camera e' uma troca de imagem.
+                v.setdefault('pulos', 1 + len(re.findall(r'^\s*corte\(', v['codigo'], re.M)))
         c['fala'] = limpo(c.get('fala', ''))
         if not c['fala'] and not c.get('dur'):
             erros.append(f'cena {i}: precisa de "fala" ou de "dur" em segundos')

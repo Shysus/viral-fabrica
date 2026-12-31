@@ -4,12 +4,13 @@ import json
 import re
 import shutil
 import sys
+import time
 import urllib.parse
 
 import cv2
 import numpy as np
 
-from . import conferencia, legendas, montagem, receita, sistema
+from . import animacao, conferencia, legendas, montagem, receita, sistema
 from .base import Erro, TAMANHOS, TRABALHO, ffmpeg
 from .cenas import arquivo_de
 from .desenho import svg
@@ -84,17 +85,28 @@ def pegar(_):
         vistas += [('foto', canal.get('miniatura')), ('banner', canal.get('banner') and f'{canal["banner"]}=w1060')] + [(f'thumb {i + 1}', v.get('miniatura')) for i, v in enumerate(canal.get('maisVistos', [])[:10])]
     imagem = miniaturas(vistas, TRABALHO / 'referencia.jpg') if vistas else None
     folhas = []
-    for n in range((t.get('medidas') or {}).get('folhas', 0)):
+    # Quem produz tambem ve^ a referencia. Ela some depois de 29 dias; ai' vale so' a ficha.
+    for n in range((t.get('medidas') or {}).get('folhas') or (7 if t.get('ficha') and t['tipo'] == 'video' else 0)):
+        try:
+            b = sistema.pedir('GET', f'/trabalho/{t["id"]}/amostra/{n}', resposta='bytes')
+        except Erro as e:
+            if getattr(e, 'codigo', '') != 'amostra_indisponivel':
+                raise
+            break
         a = TRABALHO / f'amostra-{n + 1}.jpg'
-        a.write_bytes(sistema.pedir('GET', f'/trabalho/{t["id"]}/amostra/{n}', resposta='bytes'))
+        a.write_bytes(b)
         folhas.append(str(a))
+    elenco = c.get('elenco') or {}
+    for m in ('mundo3d', 'mundo2d'):
+        if elenco.get(m) and t['tipo'] == 'video':
+            (TRABALHO / f'{m}.py').write_text(elenco[m])
     modelo = (c.get('identidade') or {}).get('modeloDeThumb')
     if modelo and t['tipo'] in ('video', 'edicao'):
         (TRABALHO / 'modelo-thumb.svg').write_text(modelo)
         cv2.imwrite(str(TRABALHO / 'modelo-thumb.jpg'), _chapa(svg(modelo, 1280, 720)))
     ficha = t.get('ficha')
     if t['tipo'] == 'edicao':
-        (TRABALHO / 'receita.json').write_text(json.dumps(t['receita'], ensure_ascii=False, indent=1))
+        (TRABALHO / 'receita.json').write_text(json.dumps(receita.separar(json.loads(json.dumps(t['receita']))), ensure_ascii=False, indent=1))
         (TRABALHO / 'material.json').write_text(json.dumps({k: v for k, v in t['material'].items() if k not in ('narracao', 'cenas', 'roteiro')}, ensure_ascii=False, indent=1))
     if t.get('partes'):
         # A arte atual, para mudar a partir dela.
@@ -115,6 +127,8 @@ Estilo visual ja definido: {"sim, em canal.piloto.estilo: repita" if c["piloto"]
 Material ja escrito: {"sim, em materialAprovado: respeite o roteiro" if t.get("materialAprovado") else "nao"}
 Amostra da edicao: {", ".join(folhas) or "nao ha"}
 Ficha de edicao a seguir: {f'sim, em ficha: um corte a cada {ficha["ritmo"]["segundosPorCorte"]} s, legenda {ficha["legenda"]["modo"]}' if ficha else "nao ha"}
+Tecnica obrigatoria: {f'{ficha["tecnica"]["tipo"]}. {ficha["tecnica"]["estilo"]}' if (ficha or {}).get("tecnica") else "a ficha nao diz: descubra olhando a amostra" if ficha else "livre: a que combina com a identidade do canal"}
+Elenco da serie: {"ja existe em " + " e ".join(m + ".py" for m in ("mundo3d", "mundo2d") if elenco.get(m)) + ": use os mesmos personagens e cenarios" if elenco else "nao ha: crie o seu"}
 Ideia escolhida: {(t.get("ideia") or {}).get("titulo") or (f'nenhuma, mas ha {len(t["ideiasGuardadas"])} em ideiasGuardadas' if t.get("ideiasGuardadas") else "nenhuma")}
 Modelo de thumbnail: {TRABALHO / "modelo-thumb.jpg" if (TRABALHO / "modelo-thumb.jpg").exists() else "nao ha"}
 Banco de imagens: {"sim" if t["imagensDisponiveis"] else "nao, use desenhos, graficos e letreiros"}
@@ -250,8 +264,27 @@ def comparar(_):
     print(f'Ritmo: referencia {alvo} s por corte; este video {meu:.1f} s ({n} trocas de imagem em {total:.0f} s). ' + ('Dentro do esperado.' if de <= meu <= ate else f'FORA: fique entre {de:.1f} e {ate:.1f} s.'))
     print(f'Legenda: referencia {f["legenda"]["modo"]}; este video {r["estilo"]["legenda"]}. ' + ('Igual.' if f['legenda']['modo'] == r['estilo']['legenda'] else 'DIFERENTE: use a da ficha.'))
     print(f'Formato: referencia {f["formato"]}; este video {r["formato"]}.')
+    if f.get('duracaoSeg'):
+        print(f'Duracao: referencia {f["duracaoSeg"]} s; este video {total:.0f} s.')
+    if f.get('tecnica'):
+        quais = {'3d': ('cena3d',), 'massinha': ('cena3d',), '2d': ('cena2d', 'desenho'), 'desenho_a_mao': ('cena2d',), 'colagem': ('cena2d',), 'pixel': ('cena2d',), 'filmagem': ('midia',)}.get(f['tecnica']['tipo'])
+        parte = sum(l['dur'] for c, l in zip(r['cenas'], linha) if quais and c['visual']['tipo'] in quais) / total
+        print(f'Tecnica: referencia {f["tecnica"]["tipo"]}; ' + ('livre.' if not quais else f'{parte:.0%} deste video e {" ou ".join(quais)}. ' + ('Certo.' if parte >= .7 else 'FORA: precisa passar de 70%.')))
     print(f'Cores: referencia {", ".join(f["cores"])}; este video {", ".join(r["estilo"][k] for k in ("fundo", "texto", "destaque", "apoio"))}.')
-    print('Agora olhe as folhas da previa com a ficha aberta e responda para si: letreiros, transicoes, tipo de imagem e estrutura sao os mesmos?')
+    lado_a_lado()
+    print('Agora olhe as folhas da previa e as amostras. Quem visse os dois lado a lado diria que sao da mesma serie? Confira acabamento, proporcao dos personagens, cores, luz, enquadramento, letreiros e transicoes.')
+
+
+def lado_a_lado():
+    """A referencia em cima e a previa embaixo, na mesma imagem: a diferenca salta aos olhos."""
+    a, b = sorted(TRABALHO.glob('amostra-*.jpg')), sorted((TRABALHO / 'previa').glob('folha-*.jpg'))
+    if not a or not b:
+        return
+    par = [cv2.imread(str(x)) for x in (a[0], b[0])]
+    par = [cv2.resize(q, (1600, round(q.shape[0] * 1600 / q.shape[1])), interpolation=cv2.INTER_AREA)[:1000] for q in par]
+    destino = TRABALHO / 'comparar.jpg'
+    cv2.imwrite(str(destino), np.vstack([par[0], np.full((14, 1600, 3), 255, np.uint8), par[1]]), [cv2.IMWRITE_JPEG_QUALITY, 84])
+    print(f'Olhe {destino}: em cima a referencia, embaixo este video.')
 
 
 def ver(a):
@@ -269,7 +302,19 @@ def ver(a):
 def montar(_):
     r, t = receita.ler(), sistema.ficha()
     sistema.etapa('Montando o vídeo', 55)
-    video, linha = montagem.montar(r, semente=t['id'])
+    ultimo = [time.time()]
+
+    def avisar(x):
+        print(x, flush=True)
+        if x.startswith('3D') and time.time() - ultimo[0] > 40:  # Mantem o trabalho com esta sessao e mostra o andamento ao dono.
+            ultimo[0] = time.time()
+            sistema.etapa(x[:180], 55)
+    try:
+        # Um comando dura no maximo 10 minutos: para antes, com tudo guardado.
+        video, linha = montagem.montar(r, avisar, semente=t['id'], prazo=time.time() + 510)
+    except animacao.Falta as e:
+        print(f'{e} Rode "bash fab montar" de novo, quantas vezes precisar: ele continua de onde parou.')
+        return
     (TRABALHO / 'saida' / 'legenda.srt').write_text(legendas.srt(linha))
     f = conferencia.conferir()
     (TRABALHO / 'saida' / 'ficha.json').write_text(json.dumps(f))
