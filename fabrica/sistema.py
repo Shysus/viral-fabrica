@@ -15,7 +15,7 @@ FRASES = {
     'piloto_desligado': 'O dono desligou o piloto deste canal enquanto o video era feito. Pare aqui.',
     'publicacao_nao_autorizada': 'O piloto deste canal mudou de modo no meio do trabalho. Rode "entregar" de novo.',
     'video_ja_publico': 'O video ja esta publico e o YouTube nao troca o arquivo de um video no ar. Mude so textos ou thumbnail, com "entregar --textos".',
-    'pexels_sem_chave': 'Nao ha banco de imagens configurado. Use desenhos em SVG, graficos e letreiros.',
+    'pixabay_sem_chave': 'Nao ha banco de imagens configurado. Use desenhos em SVG, graficos e letreiros.',
     'voz_sem_cota': 'a cota de voz do Google acabou por hoje',
     'ia_sem_chave': 'o dono tirou a chave do Google AI Studio',
     'ia_chave_recusada': 'o Google nao aceita mais a chave do dono',
@@ -55,7 +55,7 @@ def pedir(metodo, caminho, corpo=None, bruto=None, cabecalhos=None, tentativas=4
                 d = json.loads(texto)
             except ValueError:
                 d = {}
-            if e.code >= 500 and not d.get('erro', '').startswith(('pexels', 'migracao')) and n + 1 < tentativas:
+            if e.code >= 500 and not d.get('erro', '').startswith(('pixabay', 'arquivo_', 'migracao')) and n + 1 < tentativas:
                 time.sleep(3 * 2 ** n)
                 continue
             codigo = d.get('erro') or f'HTTP {e.code}'

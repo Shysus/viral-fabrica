@@ -177,7 +177,12 @@ def trazer(m):
     destino = TRABALHO / 'midia' / f'{m["id"]}{".mp4" if m["tipo"] == "video" else ".jpg"}'
     if destino.exists():
         return
-    sistema.baixar(m['arquivo'], destino)
+    try:
+        sistema.baixar(m['arquivo'], destino)
+    except Erro:  # O endereco das fotos vence em 24 horas: pede um novo pelo codigo.
+        novo = sistema.pedir('GET', f'/midia/{m["id"]}')
+        m.update(arquivo=novo['arquivo'])
+        sistema.baixar(m['arquivo'], destino)
     if m['tipo'] == 'video':  # Padroniza: quadros regulares, sem som e no tamanho que sera' usado.
         novo = destino.with_name(f'{m["id"]}-novo.mp4')
         ffmpeg('-i', destino, '-t', 40, '-an', '-vf', r"scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)',fps=30,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', 17, '-g', 30, novo)
@@ -338,10 +343,10 @@ def _material(r):
     a = TRABALHO / 'thumb.svg'
     if a.exists() and '{{midia:' not in a.read_text():
         m['thumbs'] = [{'nome': 'Thumbnail', 'svg': a.read_text()}]
-    # O Pexels pede credito a quem fotografou e filmou.
-    if r.get('creditos') and 'Pexels' not in m.get('descricao', ''):
+    # O Pixabay pede para dizer de onde vieram as imagens.
+    if r.get('creditos') and 'Pixabay' not in m.get('descricao', ''):
         autores = ', '.join(dict.fromkeys(x['autor'] for x in r['creditos']))
-        rodape = f'\n\n{"Images" if r["idioma"].startswith("en") else "Imágenes" if r["idioma"].startswith("es") else "Imagens"}: Pexels ({autores})'
+        rodape = f'\n\n{"Images" if r["idioma"].startswith("en") else "Imágenes" if r["idioma"].startswith("es") else "Imagens"}: Pixabay ({autores})'
         m['descricao'] = m.get('descricao', '')[:5000 - len(rodape)] + rodape
     return m
 
