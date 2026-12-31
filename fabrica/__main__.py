@@ -10,7 +10,7 @@ import urllib.parse
 import cv2
 import numpy as np
 
-from . import animacao, conferencia, legendas, montagem, receita, sistema
+from . import animacao, conferencia, legendas, montagem, receita, sistema, voz_google
 from .base import Erro, TAMANHOS, TRABALHO, ffmpeg
 from .cenas import arquivo_de
 from .desenho import svg
@@ -122,7 +122,8 @@ Formato: {t["formato"]}{"" if t["formato"] == "short" else f", cerca de {t['minu
 Pedido do dono: {t["pedido"] or "nenhum"}
 Partes a mudar: {f'so estas: {chr(44).join(t["partes"])}. A arte atual esta em atual-*.svg e atual-*.jpg' if t.get("partes") else "todas"}
 Instrucoes fixas do canal: {c["piloto"].get("instrucoes") or "nenhuma"}
-Voz preferida: {c["piloto"].get("voz") or "escolha a que combina com o canal"}
+Voz: {f'o dono escolheu {c["piloto"]["voz"]}: use como voz principal' if c["piloto"].get("voz") else "no automatico: escolha a que combina com o canal"}
+Vozes do Google: {"sim, prefira uma delas (lista em RECEITA.md)" if t.get("vozesDoGoogle") else "nao disponiveis agora: use as da fabrica"}
 Estilo visual ja definido: {"sim, em canal.piloto.estilo: repita" if c["piloto"].get("estilo") else "nao: crie a partir da identidade e guarde"}
 Material ja escrito: {"sim, em materialAprovado: respeite o roteiro" if t.get("materialAprovado") else "nao"}
 Amostra da edicao: {", ".join(folhas) or "nao ha"}
@@ -301,6 +302,9 @@ def ver(a):
 
 def montar(_):
     r, t = receita.ler(), sistema.ficha()
+    escolhida = t['canal']['piloto'].get('voz') if t['tipo'] == 'video' else None
+    if escolhida and (voz_google.do_google(escolhida) or escolhida in voz_google.vozes_de(r['idioma'])[1]) and escolhida not in {r['voz'], *(c.get('voz') for c in r['cenas'])}:
+        raise Erro(f'O dono escolheu a voz {escolhida} para este video, e a receita usa outra. Troque "voz" na receita.')
     sistema.etapa('Montando o vídeo', 55)
     ultimo = [time.time()]
 
@@ -315,6 +319,8 @@ def montar(_):
     except animacao.Falta as e:
         print(f'{e} Rode "bash fab montar" de novo, quantas vezes precisar: ele continua de onde parou.')
         return
+    if voz_google.reserva():
+        print(f'Atencao: {voz_google.reserva()["motivo"]}. O video inteiro usa a voz da fabrica. Avise o dono.')
     (TRABALHO / 'saida' / 'legenda.srt').write_text(legendas.srt(linha))
     f = conferencia.conferir()
     (TRABALHO / 'saida' / 'ficha.json').write_text(json.dumps(f))
@@ -346,7 +352,7 @@ def entregar(a):
         return identidade(t)
     if t['tipo'] == 'estudo':
         r = sistema.pedir('POST', f'/trabalho/{t["id"]}/estudo', {'material': ler('material.json')})
-        print('Estudo entregue. ' + ('A melhor ideia ja entrou na fila.' if r['automatico'] else 'O dono vai escolher as ideias.') + ' Trabalho concluido.')
+        print('Estudo entregue. ' + ('A melhor ideia ja entrou na fila.' if r['automatico'] else 'O dono vai escolher as ideias.') + (f' Copiavel: {r["copiavel"]}%. {r["motivo"]}' if 'copiavel' in r else '') + ' Trabalho concluido.')
         return
     base = f'/trabalho/{t["id"]}'
     if a.textos:

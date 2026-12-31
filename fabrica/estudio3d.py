@@ -119,10 +119,10 @@ def misturar(a, b, k):
 
 
 def visual(nome):
-    """O acabamento do video inteiro: boneco, massinha, cartoon (com contorno), lowpoly, realista."""
+    """O acabamento do video inteiro: boneco, massinha, cartoon (com contorno), anime (sombra dura e olhos pintados), lowpoly, realista."""
     global _visual
-    if nome not in ('boneco', 'massinha', 'cartoon', 'lowpoly', 'realista'):
-        raise ValueError('visual: use boneco, massinha, cartoon, lowpoly ou realista')
+    if nome not in ('boneco', 'massinha', 'cartoon', 'anime', 'lowpoly', 'realista'):
+        raise ValueError('visual: use boneco, massinha, cartoon, anime, lowpoly ou realista')
     _visual = nome
 
 
@@ -130,6 +130,11 @@ def material(cor, tipo=None, luz=0.):
     """tipo: fosco, plastico, massinha, tecido, pele, metal, vidro, madeira, luz. Sem tipo, segue o visual do video."""
     if isinstance(cor, bpy.types.Material):
         return cor
+    if _visual == 'anime':
+        chave = (tuple(round(x, 4) for x in _rgb(cor)), tipo, luz, _grupo)
+        if chave not in _mats:
+            _mats[chave] = _mat_anime(cor, tipo, luz)
+        return _mats[chave]
     tipo = tipo or {'massinha': 'massinha', 'cartoon': 'cartoon', 'boneco': 'plastico', 'lowpoly': 'fosco', 'realista': 'fosco'}[_visual]
     chave = (tuple(round(x, 4) for x in _rgb(cor)), tipo, luz, _visual)
     if chave in _mats:
@@ -210,8 +215,8 @@ def _pronto(o, cor, tipo=None, pai=None, liso=True, traco=True, luz=0.):
         if liso and _visual != 'lowpoly':
             o.data.shade_smooth()
         o.data.materials.append(material(cor, tipo, luz))
-        if _visual == 'cartoon' and traco and tipo not in ('vidro', 'luz'):
-            _contorno(o)
+        if _visual in ('cartoon', 'anime') and traco and tipo not in ('vidro', 'luz'):
+            _contorno(o, _grossura if _visual == 'anime' else .018)
     elif hasattr(o.data, 'materials'):
         o.data.materials.append(material(cor, tipo, luz))
     if pai:
@@ -556,16 +561,21 @@ class Personagem:
             self.pernas.append((coxa, joelho, pe, l))
         self.mao_e, self.mao_d = self.bracos[0][2], self.bracos[1][2]
         capsula((0, 0, t * .9), (0, 0, t + .14), .04 if fino else .085, pele, 'pele' if _visual == 'realista' else None, self.tronco)
-        self.cabeca = ponto((0, 0, t + .12), self.tronco)
+        self.cabeca = ponto((0, 0, t + (.0 if _visual == 'anime' else .12)), self.tronco)
         k = cabeca
         self.cabeca.scale = (k,) * 3
-        self.rx = (.42, .4, .45)
+        self.rx = (.46, .44, .45) if _visual == 'anime' else (.42, .4, .45)
         esfera((0, 0, .42), self.rx, pele, 'pele' if _visual == 'realista' else None, self.cabeca)
         for l in (-1, 1):
             if not fino:
-                esfera((l * .41, .02, .38), (.07, .05, .1), pele, 'pele' if _visual == 'realista' else None, self.cabeca)
-        self.rosto = Rosto(self.cabeca, self.rx, (0, 0, .42), **{'olho': .105, 'sobrancelha': cabelo, 'nariz': pele if not fino else None, **(rosto or {})})
-        self._cabelo(penteado, cabelo)
+                esfera((l * (.455 if _visual == 'anime' else .41), .02, .36), (.055, .05, .085) if _visual == 'anime' else (.07, .05, .1), pele, 'pele' if _visual == 'realista' else None, self.cabeca)
+        if _visual == 'anime':
+            self.rosto = RostoAnime(self.cabeca, self.rx, (0, 0, .42), **{'sobrancelha': misturar(cabelo, '#1A1118', .35), 'pele': pele, **(rosto or {})})
+            if penteado != 'careca':
+                mechas(self.cabeca, cabelo, penteado if penteado in ('curto', 'bagunçado', 'preso', 'liso', 'tigela') else 'curto', self.rx, semente=len(bpy.data.objects))
+        else:
+            self.rosto = Rosto(self.cabeca, self.rx, (0, 0, .42), **{'olho': .105, 'sobrancelha': cabelo, 'nariz': pele if not fino else None, **(rosto or {})})
+            self._cabelo(penteado, cabelo)
         for x in acessorios if not isinstance(acessorios, str) else (acessorios,):
             self._acessorio(x, detalhe or cores.get('destaque', '#FFB400'))
         _a_cada.append(self._quadro)
@@ -721,14 +731,14 @@ class Personagem:
             solto = max(0., 1 - lado / 60)
             frente += (-l * s) * (30 + 32 * corre) * anda * solto + voz * 7 * math.sin(t * 6 + i)
             dob += (18 + 62 * corre) * anda * solto + voz * 9 * abs(math.sin(t * 4.1 + i * 2))
-            ombro.rotation_euler = (math.radians(frente), -l * math.radians(lado + 1.5 * respira), 0)
-            cot.rotation_euler = (math.radians(dob), 0, l * math.radians(dentro))
+            ombro.rotation_euler = (-math.radians(frente), -l * math.radians(lado + 1.5 * respira), 0)
+            cot.rotation_euler = (-math.radians(dob), 0, -l * math.radians(dentro))
         for coxa, joelho, pe, l in self.pernas:
             f = l * s * (26 + 24 * corre) * anda
             j = max(0., -math.cos(fase + (0 if l > 0 else math.pi)) * (34 + 48 * corre)) * anda + 6 * anda
-            coxa.rotation_euler = (math.radians(f + 38 * dobra + 88 * sentada), 0, 0)
-            joelho.rotation_euler = (-math.radians(j + 76 * dobra + 86 * sentada), 0, 0)
-            pe.rotation_euler = (math.radians(-f * .3 + j * .35 + 38 * dobra), 0, 0)
+            coxa.rotation_euler = (-math.radians(f + 38 * dobra + 88 * sentada), 0, 0)
+            joelho.rotation_euler = (math.radians(j + 76 * dobra + 86 * sentada), 0, 0)
+            pe.rotation_euler = (-math.radians(-f * .3 + j * .35 + 38 * dobra), 0, 0)
 
 
 # ===== mundo =====
@@ -771,6 +781,11 @@ def sol(altura=50, lado=35, forca=3.4, cor='#FFF4E0', suavidade=.1):
 def luz(clima='dia', forca=1.):
     """dia, tarde, noite, nublado, estudio, drama, neon."""
     f = forca
+    if _visual == 'anime':
+        climas = {'dia': (), 'tarde': (20, 55, '#A884B8', '#FFD9A8'), 'noite': (50, -40, '#4A4F92', '#8FA6E8', .7), 'nublado': (65, 20, '#C2C4D8', '#EEF0F6', .9), 'estudio': (52, 25, '#C4B6D4'), 'drama': (38, -60, '#5A4A78'), 'neon': (40, 60, '#4B2F86', '#FF9BE0')}
+        if clima not in climas:
+            raise ValueError('luz: use dia, tarde, noite, nublado, estudio, drama ou neon')
+        return luz_anime(*climas[clima])
     if clima == 'dia':
         ceu('#2F8AE0', '#BFE4FC', .9 * f), sol(50, 35, 3.4 * f)
     elif clima == 'tarde':
@@ -883,6 +898,559 @@ def cadeira(pos=(0, 0, 0), cor='#D9694A', altura=.55):
     return g
 
 
+# ===== anime: 3D com acabamento de desenho japones =====
+# Sem rebote de luz: cada cor tem um tom claro e um tom de sombra, com borda dura entre os dois. Fica nitido e rapido.
+_SOL = math.tau * (1 - math.cos(math.radians(74.7)))  # Com esta forca, o tom claro sai exatamente na cor pedida.
+_grupo, _grupos, _grossura, _brilho, _claroes = 'mundo', {}, .009, 0., []
+
+
+class grupo:
+    """with grupo('vo'): ... Tudo que nasce aqui dentro pode perder ou ganhar cor separado do resto. Veja sem_cor."""
+
+    def __init__(self, nome):
+        self.nome = nome
+
+    def __enter__(self):
+        global _grupo
+        self.antes, _grupo = _grupo, self.nome
+
+    def __exit__(self, *_):
+        global _grupo
+        _grupo = self.antes
+
+
+def sem_cor(nome, pontos):
+    """Deixa um grupo em preto e branco: sem_cor('mundo', [(1, 0), (1.2, 1)]). 0 e' com cor, 1 e' sem. So' no visual anime."""
+    n = _cinza(nome).nodes['quanto'].outputs[0]
+    _a_cada.append(lambda t: setattr(n, 'default_value', entre(pontos, t)))
+
+
+def brilho(forca=.5):
+    """Halo em volta do que e' muito claro, como nos animes."""
+    global _brilho
+    _brilho = forca
+
+
+def clarao(t, dura=.35, cor='#ffffff', forca=1.):
+    """A tela estoura de luz em t e volta."""
+    _claroes.append([t, dura, *[round(x * 255) for x in _srgb(cor)], forca])
+
+
+def _srgb(c):
+    c = c.lstrip('#')
+    return [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+
+
+def _cinza(nome):
+    if nome not in _grupos:
+        g = bpy.data.node_groups.new('cinza ' + nome, 'ShaderNodeTree')
+        g.interface.new_socket('Cor', in_out='INPUT', socket_type='NodeSocketColor')
+        g.interface.new_socket('Cor', in_out='OUTPUT', socket_type='NodeSocketColor')
+        e, s, q, pb, mix, cont = (g.nodes.new(x) for x in ('NodeGroupInput', 'NodeGroupOutput', 'ShaderNodeValue', 'ShaderNodeRGBToBW', 'ShaderNodeMix', 'ShaderNodeMath'))
+        q.name, q.outputs[0].default_value = 'quanto', 0.
+        mix.data_type, cont.operation, cont.inputs[1].default_value = 'RGBA', 'POWER', 1.12
+        g.links.new(e.outputs[0], pb.inputs[0])
+        g.links.new(pb.outputs[0], cont.inputs[0])
+        g.links.new(q.outputs[0], mix.inputs['Factor'])
+        g.links.new(e.outputs[0], mix.inputs[6])
+        g.links.new(cont.outputs[0], mix.inputs[7])
+        g.links.new(mix.outputs[2], s.inputs[0])
+        _grupos[nome] = g
+    return _grupos[nome]
+
+
+def _textura(nome):
+    """Imagem que se repete sem emenda, em tons de cinza: 0.588 deixa a cor como foi pedida."""
+    if '_tx' + nome in _mats:
+        return _mats['_tx' + nome]
+    import numpy as np
+    A, r = 1024, np.random.default_rng(7)
+    y, x = np.mgrid[0:A, 0:A].astype(np.float32) / A
+
+    def ruido(nx, ny=None, oitavas=4, sem=0):
+        ny, total, peso = ny or nx, 0., 0.
+        for o in range(oitavas):
+            a, b = nx * 2 ** o, ny * 2 ** o
+            g = np.random.default_rng(sem * 97 + o).random((b, a)).astype(np.float32)
+            u, v = x * a, y * b
+            i, j = u.astype(int) % a, v.astype(int) % b
+            fx, fy = u % 1, v % 1
+            fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+            i1, j1 = (i + 1) % a, (j + 1) % b
+            total = total + ((g[j, i] * (1 - fx) + g[j, i1] * fx) * (1 - fy) + (g[j1, i] * (1 - fx) + g[j1, i1] * fx) * fy) / 2 ** o
+            peso += 1 / 2 ** o
+        return total / peso - .5
+
+    def fiadas(alturas, larg, varia, junta, canto, torto):
+        """Pedras em fiadas: devolve o quanto cada ponto esta' dentro da pedra e o tom dela."""
+        X, Y = x + ruido(9, sem=1) * torto, (y + ruido(9, sem=2) * torto) % 1
+        cortes = np.cumsum(np.array(alturas) / sum(alturas))
+        dentro, tom = np.zeros((A, A), np.float32), np.zeros((A, A), np.float32)
+        ini = 0.
+        for h in cortes:
+            n = max(1, round(1 / larg))
+            w = 1 + r.uniform(-varia, varia, n)
+            c = np.concatenate([[0], np.cumsum(w / w.sum())])
+            fila = (Y >= ini) & (Y < h)
+            u = (X + r.random()) % 1
+            k = np.clip(np.searchsorted(c, u.ravel(), 'right').reshape(u.shape) - 1, 0, n - 1)
+            dx, dy = np.minimum(u - c[k], c[k + 1] - u), np.minimum(Y - ini, h - Y)
+            qx, qy = np.maximum(canto + junta - dx, 0), np.maximum(canto + junta - dy, 0)
+            d = canto - np.hypot(qx, qy)
+            dentro, tom = np.where(fila, d, dentro), np.where(fila, r.random(n)[k], tom)
+            ini = h
+        return dentro, tom
+    if nome in ('pedra', 'tijolo'):
+        d, tom = fiadas([1, 1.35, .9, 1.2, 1.05, 1.4, .85], .15, .38, .0035, .02, .03) if nome == 'pedra' else fiadas([1, .9, 1.1, 1, 1.05, .95, 1], .2, .25, .007, .022, .012)
+        k = 1 + (tom - .5) * .3 + ruido(6, sem=3) * .4 + ruido(40, sem=4, oitavas=3) * .16
+        k *= 1 - .16 * np.clip(1 - d / .012, 0, 1)
+        k = k * np.clip(d / .003, 0, 1) + (.42 if nome == 'pedra' else .55) * (1 - np.clip(d / .003, 0, 1))
+        rachado = np.abs(ruido(5, sem=9, oitavas=5))
+        k = np.where((rachado < .0035) & (tom > .6), k * .72, k)
+    elif nome == 'tabuas':
+        d, tom = fiadas([1, 1.1, .9, 1.05, 1, .95, 1.1, .9], .5, .1, .002, .004, .004)
+        k = 1 + (tom - .5) * .28 + ruido(4, 60, sem=5) * .5 + ruido(2, 9, sem=6) * .3
+        k *= .45 + .55 * np.clip(d / .003, 0, 1)
+    elif nome == 'reboco':
+        m = ruido(4, sem=7, oitavas=5)
+        k = 1 + m * .34 + ruido(50, sem=8, oitavas=3) * .1 - .1 * np.clip((ruido(7, sem=9, oitavas=4) - .13) / .03, 0, 1)
+    elif nome == 'palha':
+        k = 1 + ruido(6, 90, sem=5) * .9 + ruido(90, 6, sem=6) * .7
+    else:
+        k = 1 + ruido(4, sem=11, oitavas=5) * .3 + ruido(3, 40, sem=12, oitavas=3) * .1
+    k = np.clip(k * .588, 0, 1).astype(np.float32)
+    im = bpy.data.images.new('tx ' + nome, A, A)
+    im.colorspace_settings.name = 'Non-Color'
+    im.pixels.foreach_set(np.repeat(k[..., None], 4, 2).ravel())
+    im.update()
+    _mats['_tx' + nome] = im
+    return im
+
+
+def _mat_anime(cor, tipo, luz, imagem=None):
+    """tipo: None (pintado), liso, pedra, tijolo, tabuas, reboco, palha, cores (cor por ponto da malha), luz."""
+    m = bpy.data.materials.new('anime')
+    m.use_nodes = True
+    nos, liga = m.node_tree.nodes, m.node_tree.links
+    nos.clear()
+    N = nos.new
+
+    def conta(op, a, b=None, c=None):
+        n = N('ShaderNodeMath')
+        n.operation = op
+        for i, x in enumerate((a, b, c)):
+            if x is not None:
+                n.inputs[i].default_value = x if isinstance(x, (int, float)) else 0
+                if not isinstance(x, (int, float)):
+                    liga.new(x, n.inputs[i])
+        return n.outputs[0]
+
+    def vezes(a, b, modo='MULTIPLY'):
+        n = N('ShaderNodeMix')
+        n.data_type, n.blend_type, n.inputs['Factor'].default_value, n.clamp_result = 'RGBA', modo, 1., False
+        for i, x in ((6, a), (7, b)):
+            if isinstance(x, tuple):
+                n.inputs[i].default_value = (*x, 1)
+            else:
+                liga.new(x, n.inputs[i])
+        return n.outputs[2]
+
+    def pinta(o):
+        g = N('ShaderNodeGroup')
+        g.node_tree = _cinza(_grupo)
+        liga.new(o, g.inputs[0])
+        return g.outputs[0]
+    base = N('ShaderNodeRGB')
+    base.outputs[0].default_value = (*_rgb(cor), 1)
+    c = base.outputs[0]
+    co = N('ShaderNodeTexCoord').outputs['Object']
+    if imagem:
+        im = N('ShaderNodeTexImage')
+        im.image, im.extension = imagem, 'EXTEND'
+        liga.new(N('ShaderNodeTexCoord').outputs['UV'], im.inputs[0])
+        c = im.outputs[0]
+    if tipo == 'cores':
+        a = N('ShaderNodeAttribute')
+        a.attribute_name = 'cor'
+        c = a.outputs['Color']
+    elif not imagem and tipo not in ('liso', 'luz') and not luz:  # A mao do pintor. Sai de uma imagem pronta: calcular na hora custa 4 vezes mais.
+        im, (metros, nome) = N('ShaderNodeTexImage'), {'pedra': (4.2, 'pedra'), 'tijolo': (2.6, 'tijolo'), 'tabuas': (2.4, 'tabuas'), 'reboco': (4., 'reboco'), 'palha': (1., 'palha')}.get(tipo, (2.2, 'pintado'))
+        im.image, im.projection, im.projection_blend = _textura(nome), 'BOX', .12
+        esc = N('ShaderNodeVectorMath')
+        esc.operation, esc.inputs[1].default_value = 'SCALE', (0, 0, 0)
+        esc.inputs['Scale'].default_value = 1 / metros
+        liga.new(co, esc.inputs[0])
+        liga.new(esc.outputs[0], im.inputs[0])
+        c = vezes(c, vezes(im.outputs[0], (1.7, 1.7, 1.7)))
+    saida = N('ShaderNodeOutputMaterial')
+    if tipo == 'luz' or luz or imagem:
+        e = N('ShaderNodeEmission')
+        liga.new(pinta(c), e.inputs[0])
+        liga.new(conta('MULTIPLY', N('ShaderNodeLightPath').outputs['Is Camera Ray'], luz or 1.), e.inputs[1])
+        liga.new(e.outputs[0], saida.inputs[0])
+        m.cycles.emission_sampling = 'NONE'
+        return m
+    geo, sep = N('ShaderNodeNewGeometry'), N('ShaderNodeSeparateXYZ')
+    liga.new(geo.outputs['Normal'], sep.inputs[0])
+    claro = pinta(c)
+    fundo = N('ShaderNodeRGB')
+    fundo.outputs[0].default_value = (*cores_sombra, 1)
+    escuro = pinta(vezes(vezes(c, fundo.outputs[0]), conta('ADD', conta('MULTIPLY', sep.outputs[2], .13), .95)))
+    toon, e, soma = N('ShaderNodeBsdfToon'), N('ShaderNodeEmission'), N('ShaderNodeAddShader')
+    toon.inputs['Size'].default_value, toon.inputs['Smooth'].default_value = .81, .02
+    liga.new(vezes(claro, escuro, 'SUBTRACT'), toon.inputs['Color'])
+    liga.new(escuro, e.inputs[0])
+    liga.new(N('ShaderNodeLightPath').outputs['Is Camera Ray'], e.inputs[1])  # Brilha so' para a camera: iluminar os vizinhos deixaria a sombra granulada.
+    liga.new(toon.outputs[0], soma.inputs[0])
+    liga.new(e.outputs[0], soma.inputs[1])
+    liga.new(soma.outputs[0], saida.inputs[0])
+    m.cycles.emission_sampling = 'NONE'
+    return m
+
+
+cores_sombra = (.36, .27, .44)
+
+
+def luz_anime(altura=48, lado=30, sombra='#AFA0CC', cor='#ffffff', forca=1.):
+    """O sol do visual anime. sombra: a cor que tinge tudo que esta' na sombra. Chame antes de criar os objetos."""
+    global cores_sombra
+    cores_sombra = _rgb(sombra)
+    w = bpy.data.worlds.new('mundo')
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    w.node_tree.nodes['Background'].inputs[1].default_value = 0.
+    return sol(altura, lado, _SOL * forca, cor, 0.)
+
+
+def malha_cores(pontos, faces, tons, pai=None, traco=False, tipo='cores', sombra=True):
+    """Malha com uma cor por ponto (lista de (r, g, b) ou '#rrggbb')."""
+    o = malha(pontos, faces, '#ffffff', tipo, pai, traco=traco)
+    a = o.data.attributes.new('cor', 'FLOAT_COLOR', 'POINT')
+    a.data.foreach_set('color', [x for c in tons for x in (*(_rgb(c) if isinstance(c, str) else c), 1.)])
+    o.visible_shadow = sombra
+    return o
+
+
+def ceu_pintado(cima='#1E6FD0', baixo='#BFE6F7', claro='#FFFBF0', meio='#D9E2F4', escuro='#94A9D6', nuvens=9, semente=3, distancia=70., volta=170, altura=46., base=-3.):
+    """Ceu de fundo de anime: nuvens gordas pintadas em tres tons, num painel curvo atras de tudo."""
+    import numpy as np
+    r = np.random.default_rng(semente)
+    A, L = 1000, 3600
+    y, x = np.mgrid[0:A, 0:L].astype(np.float32)
+    v = 1 - y / A
+    q = np.array(_srgb(baixo))[None, None] * (1 - v[..., None] ** .7) + np.array(_srgb(cima))[None, None] * v[..., None] ** .7
+
+    def ruido(n, sem):
+        g = np.random.default_rng(sem).random((n * A // L + 3, n + 3)).astype(np.float32)
+        fx, fy = x / L * n, y / L * n
+        i, j = fx.astype(int), fy.astype(int)
+        a, b = fx - i, fy - j
+        a, b = a * a * (3 - 2 * a), b * b * (3 - 2 * b)
+        return (g[j, i] * (1 - a) + g[j, i + 1] * a) * (1 - b) + (g[j + 1, i] * (1 - a) + g[j + 1, i + 1] * a) * b
+    fino = sum(ruido(n, semente + n) / 2 ** i for i, n in enumerate((40, 80, 160, 320))) / 1.875 - .5
+    largo = sum(ruido(n, semente + n) / 2 ** i for i, n in enumerate((12, 24, 48))) / 1.75 - .5
+    dx, dy = (ruido(60, semente + 1) - .5) * 30 + (ruido(200, semente + 2) - .5) * 14, (ruido(60, semente + 3) - .5) * 30 + (ruido(200, semente + 4) - .5) * 14
+    tons = [np.array(_srgb(c)) for c in (escuro, meio, claro)]
+    luz_ = np.array([-.5, -.68, .54])
+    lugares = sorted([((i + r.uniform(.15, .85)) / nuvens * L, r.uniform(.3, .97), r.uniform(.55, 1.25)) for i in range(nuvens)], key=lambda p: p[1])
+    for cx, cy, tam in lugares:
+        cy, larg = cy * A * .92, 330 * tam * (.55 + .6 * cy)
+        alt = larg * r.uniform(.55, .85)
+        x0, x1, y0, y1 = int(max(0, cx - larg * 1.5)), int(min(L, cx + larg * 1.5)), int(max(0, cy - alt * 1.7)), int(min(A, cy + alt * .6))
+        if x1 - x0 < 9 or y1 - y0 < 9:
+            continue
+        X, Y = x[y0:y1, x0:x1] + dx[y0:y1, x0:x1], y[y0:y1, x0:x1] + dy[y0:y1, x0:x1]
+        h, nx, ny, nz = np.full(X.shape, -1e9, np.float32), np.zeros_like(X), np.zeros_like(X), np.ones_like(X)
+        for _ in range(150):
+            u = r.normal(0, .42)
+            teto = max(.06, 1 - (abs(u) / 1.05) ** 1.6)
+            px, py, pr = cx + u * larg, cy - r.random() ** .8 * teto * alt, larg * r.uniform(.09, .25) * (.5 + .6 * teto)
+            d2 = ((X - px) ** 2 + (Y - py) ** 2) / pr ** 2
+            alto = np.where(d2 < 1, np.sqrt(np.clip(1 - d2, 0, 1)) * pr + r.uniform(0, .25) * larg, -1e9)
+            k = alto > h
+            h[k], nx[k], ny[k] = alto[k], ((X - px) / pr)[k], ((Y - py) / pr)[k]
+            nz[k] = np.sqrt(np.clip(1 - d2, 0, 1))[k]
+        mar = np.where(h > -1e8, h, 0)
+        for passo in (5, 5, 3, 3):  # Amacia o relevo para as bolas virarem uma nuvem so'.
+            mar = (mar * 2 + np.roll(mar, passo, 0) + np.roll(mar, -passo, 0) + np.roll(mar, passo, 1) + np.roll(mar, -passo, 1)) / 6
+        gy, gx = np.gradient(mar)
+        m = np.sqrt(gx * gx + gy * gy + 1)
+        nx, ny, nz = (nx * .35 - gx / m * .65), (ny * .35 - gy / m * .65), (nz * .35 + .65 / m)
+        s = nx * luz_[0] + ny * luz_[1] + nz * luz_[2] + fino[y0:y1, x0:x1] * .55 + largo[y0:y1, x0:x1] * .5 - np.clip((Y - cy + alt * .42) / alt, -.4, 1) * .55
+        a, b = np.clip((s + .12) / .2, 0, 1), np.clip((s - .36) / .22, 0, 1)
+        cor_ = tons[0] + (tons[1] - tons[0]) * a[..., None]
+        cor_ = cor_ + (tons[2] - cor_) * b[..., None]
+        cobre = (h > -1e8).astype(np.float32)
+        cobre = (cobre + np.roll(cobre, 1, 0) + np.roll(cobre, -1, 0) + np.roll(cobre, 1, 1) + np.roll(cobre, -1, 1)) / 5
+        cobre *= np.clip((cy + alt * .3 + fino[y0:y1, x0:x1] * alt * .5 - Y) / (alt * .3), 0, 1)
+        longe = np.clip((y[y0:y1, x0:x1] / A - .62) / .5, 0, 1)[..., None] * .5
+        cor_ = cor_ * (1 - longe) + np.array(_srgb(baixo)) * longe
+        q[y0:y1, x0:x1] = q[y0:y1, x0:x1] * (1 - cobre[..., None]) + cor_ * cobre[..., None]
+    q = np.clip(q * (1 + largo[..., None] * .06), 0, 1)
+    im = bpy.data.images.new('ceu', L, A, float_buffer=False)
+    im.pixels.foreach_set(np.concatenate([q[::-1], np.ones((A, L, 1))], 2).astype(np.float32).ravel())
+    im.update()
+    w = bpy.context.scene.world or bpy.data.worlds.new('mundo')  # Acima do painel, a mesma cor segue ate' o alto.
+    bpy.context.scene.world, w.use_nodes = w, True
+    nos, liga = w.node_tree.nodes, w.node_tree.links
+    f, g, r_, v_ = nos['Background'], nos.new('ShaderNodeGroup'), nos.new('ShaderNodeRGB'), nos.new('ShaderNodeLightPath')
+    g.node_tree, r_.outputs[0].default_value = _cinza(_grupo), (*_rgb(cima), 1)
+    liga.new(r_.outputs[0], g.inputs[0])
+    liga.new(g.outputs[0], f.inputs[0])
+    liga.new(v_.outputs['Is Camera Ray'], f.inputs[1])
+    return painel(im, distancia, volta, altura, base)
+
+
+def painel(imagem, distancia=70., volta=170, altura=46., base=-3.):
+    n = 48
+    ang = [math.radians(-volta / 2 + volta * i / n) for i in range(n + 1)]
+    o = malha([(math.sin(a) * distancia, math.cos(a) * distancia, z) for a in ang for z in (base, base + altura)], [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(n)], '#ffffff', 'luz', traco=False)
+    uv = o.data.uv_layers.new(name='uv')
+    for f in o.data.polygons:
+        for k in f.loop_indices:
+            i = o.data.loops[k].vertex_index
+            uv.data[k].uv = (i // 2 / n, i % 2)
+    o.data.materials[0] = _mat_anime('#ffffff', None, 1., imagem)
+    o.visible_shadow = False
+    return o
+
+
+def mechas(pai, cor='#3A2418', jeito='curto', raio=(.46, .44, .45), centro=(0, 0, .42), semente=1, claro=None):
+    """Cabelo em laminas grossas, como escultura. curto, bagunçado, preso, liso, tigela. Devolve o objeto."""
+    r, base = random.Random(semente), _rgb(cor)
+    claro = _rgb(claro) if claro else misturar(cor, '#ffffff', .28)
+    pts, faces, tons = [], [], []
+    J = {'curto': (.36, .02, -.62, .05), 'bagunçado': (.3, -.1, -.6, .16), 'preso': (.62, .12, -.35, .02), 'liso': (.42, -.95, -1.15, .04), 'tigela': (.3, -.28, -.55, .03)}
+    frente, lado, atras, solta = J[jeito]
+
+    def linha(a):  # ate' onde o cabelo desce em cada direcao; a = 0 e' a testa
+        k = abs((a + math.pi) % math.tau - math.pi) / math.pi
+        return frente + (lado - frente) * suave((k - .2) / .22) if k < .42 else lado + (atras - lado) * suave((k - .42) / .4)
+
+    def no(a, e, f):
+        return Vector((centro[0] + math.sin(a) * math.cos(e) * raio[0] * f, centro[1] - math.cos(a) * math.cos(e) * raio[1] * f, centro[2] + math.sin(e) * raio[2] * f))
+    n, m = 40, 12
+    for i in range(n):
+        for j in range(m + 1):
+            a = i / n * math.tau
+            pts.append(no(a, 1.57 + (linha(a) + .1 - 1.57) * j / m, 1.025))
+            tons.append(tuple(x * .55 for x in base))
+    faces += [(i * (m + 1) + j, ((i + 1) % n) * (m + 1) + j, ((i + 1) % n) * (m + 1) + j + 1, i * (m + 1) + j + 1) for i in range(n) for j in range(m)]
+    for camada, (quantas, folga, larg) in enumerate(((26, 1.045, .115), (22, 1.075, .125), (13, 1.105, .12))):
+        for i in range(quantas):
+            a = (i + r.uniform(-.25, .25) + camada * .5) / quantas * math.tau
+            fim = linha(a) + r.uniform(-.09, .09) + (camada * .1 if camada < 2 else .02)
+            ini, torce = 1.57 + .42 * math.cos(a) - r.uniform(0, .08), r.uniform(-.16, .16) + (.3 * math.sin(a) if jeito == 'preso' else 0)
+            L, tom, passo = larg * r.uniform(.75, 1.2), r.uniform(.82, 1.12), 14
+            eixo = [no(a + torce * (s / passo) ** 1.4, ini + (fim - ini) * s / passo, folga + solta * (s / passo) ** 3 * r.uniform(.6, 1.2) + .035 * math.sin(math.pi * s / passo)) for s in range(passo + 1)]
+            b0 = len(pts)
+            for s, p in enumerate(eixo):
+                T = (eixo[min(passo, s + 1)] - eixo[max(0, s - 1)]).normalized()
+                q = s / passo
+                R = (p - Vector(centro)).normalized()
+                S = T.cross(R).normalized()
+                w = L * (.35 + .65 * math.sin(min(1., q / .55) * math.pi / 2)) * (1 - max(0., (q - .55) / .45) ** 1.7) + .004
+                g = .035 * (1 - q ** 3) + .004
+                for k, (x, z) in enumerate(((-1, 0), (-.55, .75), (0, 1), (.55, .75), (1, 0), (0, -.8))):
+                    pts.append(p + S * x * w + R * z * g)
+                    banda = math.exp(-((q - .42) / .09) ** 2) * (.75 if k in (1, 2, 3) else .1)
+                    esc = tom * (.62 + .5 * math.sin(math.pi * min(1, q * 1.15) * .9)) * (.72 if k in (0, 4, 5) else 1.)
+                    tons.append(tuple(x * esc + (y - x * esc) * banda * .7 for x, y in zip(base, claro)))
+            for s in range(passo):
+                faces += [(b0 + s * 6 + k, b0 + s * 6 + (k + 1) % 6, b0 + (s + 1) * 6 + (k + 1) % 6, b0 + (s + 1) * 6 + k) for k in range(6)]
+            faces += [tuple(b0 + k for k in range(5, -1, -1)), tuple(b0 + passo * 6 + k for k in range(6))]
+    return malha_cores(pts, faces, tons, pai, traco=True)
+
+
+class RostoAnime(Rosto):
+    """Olhos grandes pintados na pele. iris: a cor; olho: meia largura; alto: quanto o olho e' mais alto que largo."""
+
+    def __init__(self, pai, raio=(.46, .44, .45), centro=(0, 0, .42), olho=.092, alto=1.35, distancia=.42, altura=-.1, iris='#6B4A2F', pupila='#120D16', sobrancelha='#2A1B14', boca=-.5, pele='#F0B48C', corado=None, cilios=1., branco='#FFFDF8', nariz=True, olhos_com_cor=False, **_):
+        import numpy as np
+        self.np = np
+        self.pai, self.r, self.c, self.falas, self.expr, self.olhares, self.brilhos = pai, raio, centro, [], [(0, 'neutro')], [(0, None)], None
+        self.semente, self.o, self.alto, self.d, self.z0, self.zb = random.Random(len(bpy.data.objects)).uniform(0, 9), olho, alto, distancia * raio[0], altura * raio[2], boca * raio[2]
+        self.iris, self.pupila, self.pele_ = np.array(_rgb(iris)), np.array(_rgb(pupila)), _rgb(pele)
+        # olho: uma grade polar para o branco e outra para a iris
+        self.an, self.va = 30, 72
+        rr, aa = np.meshgrid(np.linspace(0, 1, self.an) ** .8, np.linspace(0, math.tau, self.va, endpoint=False), indexing='ij')
+        self.rr, self.aa = rr.ravel(), aa.ravel()
+        f = [(i * self.va + k, i * self.va + (k + 1) % self.va, (i + 1) * self.va + (k + 1) % self.va, (i + 1) * self.va + k) for i in range(self.an - 1) for k in range(self.va)]
+        nada, escuro = [(0, 0, 0)] * (self.an * self.va), '#1A1118'
+        self.partes = []
+        for l in (-1, 1):
+            br = malha_cores(nada, f, [branco] * len(nada), pai, sombra=False)
+            with grupo(_grupo + ' olhos' if olhos_com_cor else _grupo):  # A iris pode continuar colorida quando o resto perde a cor.
+                ir = malha_cores(nada, f, [iris] * len(nada), pai, sombra=False)
+            self.partes.append((l, br, ir, self._fita(18, escuro), self._fita(10, misturar(pele, escuro, .45)), self._fita(12, sobrancelha), self._fita(10, misturar(pele, escuro, .55))))
+        self.boca_ = malha_cores(nada, f, ['#4A1420'] * len(nada), pai, sombra=False)
+        self.risco = self._fita(16, '#3A1A20')
+        self.contorno_ = self._fita(40, '#3A1A20')
+        if nariz:
+            n_ = self._fita(6, misturar(pele, '#7A3020', .5))
+            self._por(n_, *self._traca([(-.012, -.27 * raio[2]), (.014, -.285 * raio[2]), (.022, -.265 * raio[2])], [.004, .007, .003], 6))
+        if corado:
+            for l in (-1, 1):
+                t_ = [misturar(corado, pele, min(1., (q / .95) ** 1.3)) for q in self.rr]
+                b = malha_cores(nada, f, t_, pai, sombra=False)
+                self._por(b, l * raio[0] * .62 + self.rr * np.cos(self.aa) * .085, -.36 * raio[2] + self.rr * np.sin(self.aa) * .05, .0015)
+        self.cilios = cilios
+        self._pinta_iris(0.)
+        _a_cada.append(self._quadro)
+
+    def acender(self, pontos, cor='#3FE3FF'):
+        """Os olhos acendem: [(1.2, 0), (1.5, 1)]."""
+        self.brilhos = (pontos, self.np.array(_rgb(cor)))
+        return self
+
+    def _fita(self, n, cor):
+        o = malha_cores([(0, 0, 0)] * ((n + 1) * 2), [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(n)], [cor] * ((n + 1) * 2), self.pai, sombra=False)
+        o['n'] = n
+        return o
+
+    def _traca(self, eixo, larg, n):
+        """Um traco de pincel: pontos por onde passa e a meia largura em cada um."""
+        np = self.np
+        e, u = np.array(eixo, float), np.linspace(0, 1, len(eixo))
+        v = np.linspace(0, 1, n + 1)
+        x, z = np.interp(v, u, e[:, 0]), np.interp(v, u, e[:, 1])
+        if len(eixo) > 2:
+            for _ in range(2):
+                x[1:-1], z[1:-1] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4, (z[:-2] + 2 * z[1:-1] + z[2:]) / 4
+        w = np.interp(v, np.linspace(0, 1, len(larg)), larg)
+        tx, tz = np.gradient(x), np.gradient(z)
+        k = np.hypot(tx, tz) + 1e-9
+        X, Z = np.stack([x - tz / k * w, x + tz / k * w], 1).ravel(), np.stack([z + tx / k * w, z - tx / k * w], 1).ravel()
+        return X, Z, .007
+
+    def _por(self, o, x, z, fora=.004):
+        np, (rx, ry, rz) = self.np, self.r
+        k = np.sqrt(np.clip(1 - (x / rx) ** 2 - (z / rz) ** 2, .02, 1))
+        n = np.stack([x / rx ** 2, -k / ry, z / rz ** 2], 1)
+        n /= np.linalg.norm(n, axis=1)[:, None]
+        p = np.stack([self.c[0] + x, self.c[1] - ry * k, self.c[2] + z], 1) + n * fora
+        o.data.vertices.foreach_set('co', p.astype(np.float32).ravel())
+        o.data.update()
+
+    def _pinta_iris(self, k):
+        np, r, a = self.np, self.rr, self.aa
+        x, z = r * np.cos(a), r * np.sin(a)
+        cor = self.iris if not self.brilhos else self.iris * (1 - k) + self.brilhos[1] * k * 1.6
+        raios = .84 + .16 * np.sin(a * 23) * np.clip((r - .35) * 3, 0, 1)
+        base = cor[None] * ((.42 + .95 * np.clip(.5 - z * .62, 0, 1)) * raios)[:, None]
+        lua = np.exp(-(((r - .72) / .16) ** 2)) * np.clip(-z - .05, 0, 1)
+        base = base + (cor * .8 + .22)[None] * lua[:, None] * 1.25
+        escuro = self.pupila * (1 - .6 * k)
+        pup = np.clip((.42 - np.hypot(x, z * .9)) / .05, 0, 1)[:, None] * (1 - .55 * k)
+        borda = np.clip((r - .87) / .05, 0, 1)[:, None] * (1 - .7 * k)
+        base = base * (1 - pup) + escuro[None] * pup
+        base = base * (1 - borda) + (cor * .16)[None] * borda
+        for hx, hz, hr in ((-.32, .42, .27), (.36, -.4, .13)):
+            h = np.clip((hr - np.hypot(x - hx, z - hz)) / .045, 0, 1)[:, None]
+            base = base * (1 - h) + 1.05 * h
+        for _, _, ir, *_ in self.partes:
+            ir.data.attributes['cor'].data.foreach_set('color', np.concatenate([base, np.ones((len(base), 1))], 1).astype(np.float32).ravel())
+        self.k = k
+
+    def _quadro(self, t):
+        np = self.np
+        lista = [EXPRESSOES[e] for q, e in self.expr if q <= t] or [EXPRESSOES[self.expr[0][1]]]
+        desde = max([q for q, _ in self.expr if q <= t], default=0)
+        k = suave((t - desde) / .16) if len(lista) > 1 else 1.
+        alt, inc, aberto, riso, solta = (a + (b - a) * k for a, b in zip(lista[-2] if len(lista) > 1 else lista[-1], lista[-1]))
+        pisca = (t + self.semente) % 3.1
+        if pisca < .2 and aberto > .2:
+            aberto *= .03 + .97 * abs(pisca - .1) / .1
+        alvo = ([(0., 0.) if v is None else v for q, v in self.olhares if q <= t] or [(0., 0.)])[-1]
+        if self.brilhos:
+            b = entre(self.brilhos[0], t)
+            if abs(b - self.k) > .004:
+                self._pinta_iris(b)
+        w, h = self.o, self.o * self.alto
+        for l, br, ir, cil, dobra, sob, baixo in self.partes:
+            cx = l * self.d
+            cosa, sena = np.cos(self.aa), np.sin(self.aa)
+            # palpebras: a de cima desce, e inclina com a raiva ou a tristeza
+            teto = lambda x: h * (min(1.12, aberto) * 1.92 - .92) * np.sqrt(np.clip(1 - np.abs(x / (w * 1.03)) ** 2.6, 0, 1)) + x * l * inc * .42 * min(1, aberto)  # noqa: E731
+            piso = lambda x: -h * np.sqrt(np.clip(1 - np.abs(x / (w * 1.03)) ** 2.3, 0, 1)) * (1 - .35 * max(0, riso - .9))  # noqa: E731
+            X, Z = self.rr * cosa * w, self.rr * sena * h
+            self._por(br, cx + X, self.z0 + np.clip(Z, piso(X), np.maximum(teto(X), piso(X))), .003)
+            iw, ih = w * .8, h * .92
+            X, Z = self.rr * cosa * iw + alvo[0] * w * .26, self.rr * sena * ih + alvo[1] * h * .2 - h * .03
+            X = np.clip(X, -w, w)
+            self._por(ir, cx + X, self.z0 + np.clip(Z, piso(X), np.maximum(teto(X), piso(X))), .0045)
+            x = np.linspace(-1.02, 1.02, 11) * w
+            z = np.maximum(teto(x), piso(x)) + w * .02
+            fora = 10 if l > 0 else 0
+            e = list(zip(cx + x, self.z0 + z))
+            ponta = (cx + l * w * 1.3, self.z0 + z[fora] + w * .16)
+            e = [*e, ponta] if l > 0 else [ponta, *e]
+            g = [w * .03, w * .07, w * .1, w * .115, w * .12, w * .13, w * .15, w * .16, w * .16, w * .15, w * .12, w * .01]
+            self._por(cil, *self._traca(e, [v * self.cilios for v in (g if l > 0 else g[::-1])], 18))
+            x = np.linspace(-.7, .85, 7) * w * l
+            z = np.maximum(teto(x), piso(x)) + w * .36
+            self._por(dobra, *self._traca(list(zip(cx + x, self.z0 + z)), [.001, w * .025, w * .03, w * .025, .001], 10))
+            x = np.linspace(-.5, .75, 5) * w * l
+            self._por(baixo, *self._traca(list(zip(cx + x, self.z0 + piso(x) - w * .02)), [.0005, w * .03, w * .035, w * .02], 10))
+            sx = np.linspace(-1.0, 1.05, 7) * w * l
+            sz = h + w * (.62 + alt * .6) + w * .2 * (1 - ((sx * l / w - .1) / 1.0) ** 2) + sx * l * inc * .55
+            self._por(sob, *self._traca(list(zip(cx + sx, self.z0 + sz)), [w * .05, w * .12, w * .14, w * .11, w * .02], 12))
+        v = self.voz(t)
+        v = max(v, solta) if not v else v
+        fala = v > .1
+        for o in (self.boca_, self.contorno_):
+            o.hide_render = not fala
+        self.risco.hide_render = fala
+        if fala:
+            bw, bh = w * (.72 + .22 * max(0, riso) - .18 * v), w * (.22 + .85 * v)
+            c_, s_ = np.cos(self.aa), np.sin(self.aa)
+            forma = lambda q, c_, s_: (q * np.sign(c_) * np.abs(c_) ** .8 * bw, q * np.where(s_ > 0, s_ * bh * .34, s_ * bh))  # noqa: E731
+            X, Z = forma(self.rr, c_, s_)
+            Z = Z + (X / bw) ** 2 * w * .16 * riso
+            self._por(self.boca_, X, self.zb + Z, .004)
+            cor = np.where((Z < -bh * .42)[:, None], np.array(_rgb('#E8707E'))[None], np.array(_rgb('#5A1622'))[None])
+            cor = np.where(((Z > bh * .06) & (bh > w * .4))[:, None], np.array(_rgb('#FFFDF8'))[None], cor)
+            self.boca_.data.attributes['cor'].data.foreach_set('color', np.concatenate([cor, np.ones((len(cor), 1))], 1).astype(np.float32).ravel())
+            a = np.linspace(0, math.tau, 41)
+            X, Z = forma(1., np.cos(a), np.sin(a))
+            Z = Z + (X / bw) ** 2 * w * .16 * riso
+            self._por(self.contorno_, *self._traca(list(zip(X, self.zb + Z)), [w * .05] * 2, 40))
+        else:
+            x = np.linspace(-1, 1, 9) * w * (.42 + .25 * max(0, riso))
+            z = riso * w * .3 * ((x / x[-1]) ** 2 - .45)
+            self._por(self.risco, *self._traca(list(zip(x, self.zb + z)), [w * .02, w * .06, w * .065, w * .06, w * .02], 16))
+
+
+def telhado(larg, fundo, alto, cor='#C8553D', pai=None, pos=(0, 0, 0), beira=.24, semente=1):
+    """Duas aguas cobertas de telhas arredondadas, cada uma num tom."""
+    r, pts, faces, tons = random.Random(semente), [], [], []
+    L, meia = larg + beira * 2, fundo / 2 + beira
+    desce = math.hypot(meia, alto * (meia / (fundo / 2)))
+    nf, nt = max(4, round(desce / .2)), max(5, round(L / .2))
+    zt = alto
+    inc = math.atan2(alto, fundo / 2)
+    for agua in (-1, 1):
+        for i in range(nf):
+            for j in range(nt + i % 2):
+                x = -L / 2 + (j + (.5 if i % 2 == 0 else 0)) * L / nt
+                c = misturar(misturar(cor, '#2A1430', r.uniform(0, .2)), '#FFD9A0', r.uniform(0, .12))
+                s0, s1, b0, gira = i * desce / nf - .02, (i + 1.35) * desce / nf, len(pts), r.uniform(-.012, .012)
+                for q in range(6):
+                    s = s0 + (s1 - s0) * q / 5
+                    lg = L / nt * .5 * (1. if q < 4 else (.86 if q == 4 else .45))
+                    ergue = .02 + .045 * q / 5
+                    for k in (-1, 0, 1):
+                        up = ergue + (.028 if k == 0 else 0)
+                        yy, zz = s * math.cos(inc) - 0 + up * math.sin(inc), zt - s * math.sin(inc) + up * math.cos(inc)
+                        pts.append((pos[0] + x + k * lg + gira * q, pos[1] + agua * yy, pos[2] + zz))
+                        tons.append(tuple(v * (.8 + .25 * q / 5) for v in c))
+                for q in range(5):
+                    for k in range(2):
+                        f = (b0 + q * 3 + k, b0 + q * 3 + k + 1, b0 + q * 3 + k + 4, b0 + q * 3 + k + 3)
+                        faces.append(f if agua < 0 else f[::-1])
+    return malha_cores(pts, faces, tons, pai, traco=False)
+
+
 # ===== camera =====
 def camera(pos=(0, -7, 1.7), alvo=(0, 0, 1.4), lente=45, foco=None, abertura=0.):
     """O plano que abre a cena. abertura > 0 desfoca o fundo: 2.8 desfoca bem, 8 quase nada. foco: ponto nitido."""
@@ -961,10 +1529,14 @@ def _rodar(caminho):
     if not _planos:
         camera()
     if not s.world:
-        luz('estudio')
+        luz_anime() if _visual == 'anime' else luz('estudio')
+    if _visual == 'anime':  # Luz direta e mais nada: poucas amostras, sem ruido para limpar.
+        y = s.cycles
+        y.use_denoising, y.use_adaptive_sampling, y.samples = False, False, max(4, round(j['amostras'] * .5))
+        y.use_fast_gi, y.max_bounces, y.diffuse_bounces, y.glossy_bounces, y.transparent_max_bounces = False, 0, 0, 0, 24
     s.view_settings.view_transform = 'AgX' if _visual == 'realista' else 'Standard'
     saida = Path(j['saida'])
-    (saida / 'meta.json').write_text(json.dumps({'cortes': len([p for p in _planos if .05 < p['t'] < dur - .1]) + 1, 'objetos': len(bpy.data.objects)}))
+    (saida / 'meta.json').write_text(json.dumps({'cortes': len([p for p in _planos if .05 < p['t'] < dur - .1]) + 1, 'objetos': len(bpy.data.objects), 'brilho': _brilho, 'claroes': _claroes}))
     # Quem anda guarda para onde estava virado: comecar no meio pede passar pelo que veio antes.
     _tudo(0.)
     feito, inicio = -1, time.time()

@@ -17,6 +17,7 @@ O dono quer vídeos que pareçam **da mesma série** que a referência: mesmo **
 
 1. Abra todas as `amostra-N.jpg`, em ordem. `medidas.folhasMostram` diz o que há em cada uma: `planos` (o vídeo em ordem, com o tempo no canto), `cortes` (o que acontece em volta de alguns cortes: transições e animação de texto), `movimento` (dois planos quadro a quadro) e `detalhes` (quatro imagens grandes). Leia `medidas`: cortes, segundos por corte em cada trecho, plano mais curto e mais longo, movimento e cores.
 2. **Descubra a técnica** em `detalhes` e `movimento`, e preencha `tecnica` antes de tudo. Tem volume, sombra projetada, luz que muda com o ângulo? É `3d`. Marcas de dedo, textura de argila, movimento aos trancos? `massinha`. Cores chapadas, contorno, corpos que giram em juntas? `2d`. Fundo branco, traço que se faz sozinho, palitinho? `desenho_a_mao`. Bordas de papel, fotos recortadas? `colagem`. Quadradinhos? `pixel`. Gente e lugares reais? `filmagem`. Na dúvida entre duas, olhe as sombras e o contorno em `detalhes`. Descreva o acabamento como quem passa o trabalho a outro animador: proporção da cabeça para o corpo, tamanho e forma dos olhos, material, contorno, luz, lente, quantos quadros por segundo o movimento parece ter.
+   Preencha também `composicao`: do que as imagens são feitas, em porcentagem do tempo, somando 100. Chaves: `animacao3d` (inclui massinha), `animacao2d`, `desenho`, `colagem`, `pixel`, `graficos` (letreiros, mapas, texto animado), `imagens` (foto ou filmagem de lugares e objetos), `tela` (gravação de tela), `pessoas` (gente real em destaque: falando para a câmera, vlog, entrevista, encenação), `jogo`, `trechos` (cenas de filme, esporte, show). Conte nas folhas e seja honesto: é daqui que sai a nota de quanto o vídeo é copiável, e abaixo de 40% o automático espera o dono decidir.
 3. **Descreva o formato** em `formatoDoConteudo`: o molde que serve a outros assuntos. Quem fala (narrador, personagem, os dois), qual é a situação, como ela piora ou se repete, onde está a virada, como termina e emenda no começo. É isso que viraliza, mais que o assunto.
 4. Observe como um montador observaria: tipo de imagem e proporção entre eles, enquadramento, luz, tratamento de cor, letreiros (lugar, tamanho, letra, caixa alta, faixa atrás, animação), legenda na tela, transições, ritmo da abertura contra o resto, estrutura do roteiro (cruze os tempos com a transcrição, se houver). O som você não ouve: deduza e registre em `hipoteses`.
 5. `fichaDeEdicao` precisa ser prática: outra sessão vai montar um vídeo com ela, usando os recursos de `RECEITA.md`. Escreva em termos do que a fábrica faz. Se a referência usa algo que ela não faz (apresentador na câmera, cenas geradas por IA que parecem filme), diga em `hipoteses` e proponha a troca mais próxima em `fazer`. Nunca troque a técnica por ser mais fácil.
@@ -29,6 +30,7 @@ O dono quer vídeos que pareçam **da mesma série** que a referência: mesmo **
 { "analise": "por que a referência funciona",
   "fichaDeEdicao": { "resumo": "...", "formato": "longo ou short", "formatoDoConteudo": "o molde: quem fala, a situação, como piora, a virada", "duracaoSeg": 38,
     "tecnica": { "tipo": "3d, massinha, 2d, desenho_a_mao, colagem, pixel, texto_animado, filmagem ou misto", "estilo": "acabamento, materiais, contorno, textura", "personagens": "proporções, olhos, boca, mãos, roupas, quantos", "cenarios": "...", "luz": "...", "camera": "enquadramentos, lente, movimento, desfoque", "animacao": "como se mexem, exagero, quadros por segundo" },
+    "composicao": { "partes": { "animacao3d": 90, "graficos": 10 }, "complexidade": "simples, media ou alta" },
     "ritmo": { "segundosPorCorte": 2.4, "descricao": "..." }, "estrutura": ["0 a 5 s: ...", "..."], "imagens": "...", "cores": ["#0A1026"],
     "letreiros": "...", "legenda": { "modo": "palavra, frase ou nenhuma", "descricao": "..." }, "transicoes": "...", "som": "...", "narracao": "...", "fazer": ["..."], "evitar": ["o que é marca do original"], "hipoteses": "..." },
   "sugestoes": [{ "titulo": "até 100 caracteres", "gancho": "primeira frase e primeira imagem", "roteiro": ["4 a 10 passos, na estrutura da ficha"], "porque": "..." }] }
@@ -43,7 +45,7 @@ A ordem de importância é: 1. **técnica** (`ficha.tecnica.tipo`); 2. **formato
 
 | tecnica | cenas | como chegar perto |
 |---|---|---|
-| `3d` | `cena3d` | `visual('boneco')` para plástico liso, `'cartoon'` com contorno, `'lowpoly'` facetado, `'realista'` para luz de cinema |
+| `3d` | `cena3d` | `visual('boneco')` para plástico liso, `'cartoon'` com contorno, `'anime'` para 3D com sombra dura, olhos pintados e céu de desenho japonês (exemplo em `exemplos/anime/`), `'lowpoly'` facetado, `'realista'` para luz de cinema |
 | `massinha` | `cena3d` | `visual('massinha')`, `quadros` 12 |
 | `2d` | `cena2d` | `Boneco(estilo='plano')` ou `'contorno'`, `quadros` 12 a 24 |
 | `desenho_a_mao` | `cena2d` | `estilo='palito'`, `desenhar()` e `mao()`, fundo branco ou papel |
@@ -67,7 +69,7 @@ Se `materialAprovado` vier preenchido, o dono já leu e aceitou aquele roteiro: 
 
 **Roteiro.** Abra com a promessa ou a pergunta mais forte nos primeiros 5 segundos, sem saudação. Frases curtas, para ouvir, não para ler. Cada cena traz informação nova. Reabra a curiosidade a cada 30 a 60 segundos. Feche entregando o que prometeu, com uma última frase que faça pensar; se pedir inscrição, uma frase só. Ritmo da voz: cerca de 150 palavras por minuto. Siglas e nomes estrangeiros levam a pronúncia: `[Ehman|Êman]`.
 
-**Receita.** Escreva `trabalho/receita.json` seguindo `RECEITA.md`. Se `canal.piloto.estilo` existir, use o mesmo estilo, a mesma voz e o mesmo clima: é a cara do canal. Se não, crie a partir da identidade do canal.
+**Receita.** Escreva `trabalho/receita.json` seguindo `RECEITA.md`. Se `canal.piloto.estilo` existir, use o mesmo estilo, a mesma voz e o mesmo clima: é a cara do canal. Se o dono escolheu outra voz no `pegar`, a dele vale. Se não, crie a partir da identidade do canal.
 - Com ficha, siga o ritmo dela. Sem ficha, troque de cena a cada 4 a 9 segundos no vídeo longo e 2 a 5 no Short.
 - Sem ficha, varie os tipos de visual. Número vira `numero`, comparação vira `barras` ou `comparacao`, processo vira `desenho` ou `tempo`.
 - Imagens: `bash fab midia deep ocean` (termos simples, em inglês), olhe `trabalho/opcoes.jpg`, baixe só o que combina **com a frase daquela cena**. Imagem genérica que não tem a ver com a fala é pior que um letreiro. Não use pessoa real de banco de imagens como se fosse alguém da história.

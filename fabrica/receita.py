@@ -6,6 +6,7 @@ from .base import Erro, TAMANHOS, TRABALHO, limpo, palavras
 from .cenas import TIPOS
 from .desenho import ENTRADAS, FILTROS, FUNDOS, LETRAS, contraste, cor
 from .trilha import CLIMAS, EFEITOS
+from . import voz_google
 from .voz import escrito, vozes_de
 
 TRANSICOES = ('corte', 'fusao', 'empurra', 'clarao', 'escuro', 'zoom', 'sopro')
@@ -73,8 +74,11 @@ def conferir(r):
     idioma = r.setdefault('idioma', 'pt')
     vozes = vozes_de(idioma)[1]
     r.setdefault('voz', vozes[0])
-    if r['voz'] not in vozes:
-        erros.append(f'a voz "{r["voz"]}" nao fala {idioma}; use {", ".join(vozes)}')
+    for onde, v in [('', r['voz'])] + [(f'cena {i}: ', c['voz']) for i, c in enumerate(r.get('cenas') or [], 1) if c.get('voz')]:
+        if v not in vozes and not voz_google.do_google(v):
+            erros.append(f'{onde}a voz "{v}" nao fala {idioma}; use {", ".join(vozes)} ou uma do Google, como gg_kore')
+    if any(not isinstance(x, str) or len(x) > 300 for x in [r.get('direcao', ''), *(c.get('direcao', '') for c in r.get('cenas') or [])]):
+        erros.append('"direcao" e um texto de ate 300 caracteres')
     r['velocidade'] = float(r.get('velocidade', 1.0))
     if not .75 <= r['velocidade'] <= 1.35:
         erros.append('"velocidade" vai de 0.75 a 1.35')

@@ -138,6 +138,8 @@ class Tela3D:
     def __init__(self, v, W, H):
         self.pasta, self.fps, self.W, self.H, self.n, self.q = Path(v.get('_quadros') or '.'), v.get('_fps', 24), W, H, None, None
         self.tem = sorted(int(a.stem) for a in self.pasta.glob('[0-9]*.jpg') if a.stem.isdigit()) if v.get('_quadros') else []
+        meta = json.loads((self.pasta / 'meta.json').read_text()) if (self.pasta / 'meta.json').exists() else {}
+        self.brilho, self.claroes, self.cru = meta.get('brilho', 0), meta.get('claroes', []), None
         if not self.tem:
             raise Erro('os quadros 3D desta cena ainda nao foram feitos')
 
@@ -146,9 +148,22 @@ class Tela3D:
         n = alvo if (self.pasta / f'{alvo:05}.jpg').exists() else min(self.tem, key=lambda k: abs(k - alvo))
         if n != self.n:
             q = cv2.resize(cv2.imread(str(self.pasta / f'{n:05}.jpg')), (self.W, self.H), interpolation=cv2.INTER_CUBIC)
-            # Devolve a nitidez que o aumento tira.
-            self.q, self.n = cv2.addWeighted(q, 1.45, cv2.GaussianBlur(q, (0, 0), 2.2), -.45, 0), n
-        return self.q.copy()
+            if self.brilho:  # Halo: so' o que ja' esta' muito claro se espalha.
+                p = cv2.resize(q, (self.W // 4, self.H // 4), interpolation=cv2.INTER_AREA).astype(np.float32)
+                p *= np.clip((p.max(2, keepdims=True) - 205) / 50, 0, 1)
+                halo = cv2.GaussianBlur(p, (0, 0), self.W / 240) * .6 + cv2.GaussianBlur(p, (0, 0), self.W / 70) * .5
+                halo = cv2.resize(halo, (self.W, self.H)) * self.brilho
+                q = (255 - (255 - q.astype(np.float32)) * (1 - np.clip(halo, 0, 255) / 255)).astype(np.uint8)
+                self.q, self.n = q, n
+            else:  # Devolve a nitidez que o aumento tira.
+                self.q, self.n = cv2.addWeighted(q, 1.45, cv2.GaussianBlur(q, (0, 0), 2.2), -.45, 0), n
+        q = self.q.copy()
+        for em, dura, r, g, b, forca in self.claroes:
+            k = (t - em) / dura
+            if 0 <= k < 1:
+                k = forca * (1 - k) ** 1.6
+                q = cv2.addWeighted(q, 1 - k, np.full_like(q, (b, g, r)), k, 0)
+        return q
 
 
 class Tela2D:

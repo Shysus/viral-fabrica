@@ -16,6 +16,13 @@ FRASES = {
     'publicacao_nao_autorizada': 'O piloto deste canal mudou de modo no meio do trabalho. Rode "entregar" de novo.',
     'video_ja_publico': 'O video ja esta publico e o YouTube nao troca o arquivo de um video no ar. Mude so textos ou thumbnail, com "entregar --textos".',
     'pexels_sem_chave': 'Nao ha banco de imagens configurado. Use desenhos em SVG, graficos e letreiros.',
+    'voz_sem_cota': 'a cota de voz do Google acabou por hoje',
+    'ia_sem_chave': 'o dono tirou a chave do Google AI Studio',
+    'ia_chave_recusada': 'o Google nao aceita mais a chave do dono',
+    'ia_sem_permissao': 'a chave do dono nao tem acesso as vozes',
+    'ia_devagar': 'o Google pediu para ir mais devagar',
+    'ia_fora_do_ar': 'o Google AI Studio nao respondeu',
+    'voz_recusada': 'o Google recusou este texto',
     'pesquisas_esgotadas': 'As 4 pesquisas deste trabalho acabaram. Decida com o que ja tem.',
     'permissao_incompleta': 'O canal foi conectado sem esta permissao. O dono precisa clicar em Conectar de novo.',
     'canal_desconectado': 'O Google encerrou o acesso ao canal. O dono precisa conectar de novo.',
@@ -55,7 +62,7 @@ def pedir(metodo, caminho, corpo=None, bruto=None, cabecalhos=None, tentativas=4
             if codigo == 'HTTP 403' and not d:
                 raise Erro(f'A rede deste ambiente nao deixa chegar em {endereco()}. O endereco precisa estar em Network secrets do ambiente.') from None
             erro = Erro(FRASES.get(codigo, f'O Viral Engine recusou: {codigo}') + ''.join(f'\n- {p}' for p in d.get('problemas', [])))
-            erro.codigo = codigo
+            erro.codigo, erro.dados = codigo, d
             raise erro from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             if n + 1 == tentativas:

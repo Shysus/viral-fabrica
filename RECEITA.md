@@ -18,6 +18,9 @@
 
 **Vozes.** pt: `pm_alex` (masculina), `pf_dora` (feminina), `pm_santa` (grave). en: `am_michael`, `af_heart`, `af_bella`, `am_fenrir`, `am_puck`, `bm_george`, `bf_emma`. es: `em_alex`, `ef_dora`, `em_santa`. fr: `ff_siwis`. it: `im_nicola`, `if_sara`. hi: `hm_omega`, `hf_alpha`, `hf_beta`, `hm_psi`. Para diálogo, uma cena pode ter a própria `"voz"`.
 
+**Vozes do Google.** Só quando `pegar` disser que estão disponíveis; aí, prefira uma delas, porque soam bem mais naturais e falam qualquer idioma. Femininas: `gg_achernar` (suave), `gg_aoede` (descontraida), `gg_autonoe` (brilhante), `gg_callirrhoe` (tranquila), `gg_despina` (macia), `gg_erinome` (clara), `gg_gacrux` (madura), `gg_kore` (firme), `gg_laomedeia` (animada), `gg_leda` (jovem), `gg_pulcherrima` (expressiva), `gg_sulafat` (calorosa), `gg_vindemiatrix` (gentil), `gg_zephyr` (viva). Masculinas: `gg_achird` (amigavel), `gg_algenib` (rouca), `gg_algieba` (macia), `gg_alnilam` (firme), `gg_charon` (informativa), `gg_enceladus` (sussurrada), `gg_fenrir` (empolgada), `gg_iapetus` (clara), `gg_orus` (firme), `gg_puck` (animada), `gg_rasalgethi` (informativa), `gg_sadachbia` (viva), `gg_sadaltager` (de quem entende), `gg_schedar` (equilibrada), `gg_umbriel` (tranquila), `gg_zubenelgenubi` (casual). `"direcao"` na receita ou na cena diz como interpretar, em uma frase: `"direcao": "curiosa, como quem conta um segredo, sem pressa"`. Se o dono escolheu a voz, ela é a principal. No automático, escolha pelo tom do canal e pela referência, e mantenha a mesma nos próximos vídeos.
+A cota grátis é de poucos pedidos por dia, então: a prévia usa a voz da fábrica, e a do Google só é pedida no `montar`, com várias cenas em cada pedido. Feche o texto antes de montar, use no máximo 3 vozes por vídeo e evite uma `direcao` diferente para cada cena: cada par de voz e direção é um pedido a mais. Se a cota acabar, o próprio `montar` resolve: segue com a voz da fábrica ou manda parar, como o dono escolheu.
+
 **Fontes.** Anton, Bebas Neue, Archivo, Oswald, Playfair Display, Cormorant Garamond, Space Grotesk, Sora, Bricolage Grotesque, Baloo 2, Manrope.
 
 **fundo_tipo:** luz, grade, pontos, papel, liso. **filtro** (imagens): natural, frio, quente, pb, duotom, noite. **legenda:** `palavra` (uma a uma; padrão no Short), `frase` (a frase inteira, parada) ou `nenhuma` (padrão no longo; a legenda do próprio YouTube vai sempre). Com `legenda_posicao` (baixo, meio), `legenda_cor`, `legenda_fundo` (cor da faixa, ou nada) e `legenda_maiuscula`.
@@ -69,7 +72,7 @@ Medidas em metros: x para a direita, y para o fundo, z para cima. A câmera fica
 
 ```python
 # mundo3d.py
-visual('boneco')            # boneco, massinha, cartoon, lowpoly, realista
+visual('boneco')            # boneco, massinha, cartoon, anime, lowpoly, realista
 def ana(pos=(0, 0, 0), **k):
     return Personagem(pos, pele='#E8A87C', cabelo='#5A2D1A', penteado='longo', roupa='#F2B632', calca='#3B5BA5', altura=2.1, cabeca=1.15, **k)
 # cena1.py
@@ -88,6 +91,18 @@ corte(quando('sumiu') - .1, (0.3, -2.4, 1.9), (0, 0, 1.8), 45, ate_pos=(0, -1.9,
 - **Câmera:** `camera(pos, alvo, lente, foco=, abertura=)` abre a cena; `corte(t, pos, alvo, lente, ate_pos=, ate_alvo=, ate_lente=)` troca de plano, e cada um conta como corte no ritmo; `abertura` 2.8 a 5 desfoca o fundo; `balanco(.02)` é câmera na mão. A lente vale para o lado maior do quadro.
 - `bpy` e `math` estão disponíveis: modele, crie materiais e mude o que quiser. Só não renderize nem leia arquivos.
 - **Peso:** cada quadro leva de 1 a 4 segundos. Prefira cenários enxutos, bem iluminados, a muitos objetos. Confira na prévia se nada atravessa nada, se o rosto está livre e se a parede cobre o quadro até em cima (no Short, `sala(altura=9)`).
+
+### visual('anime')
+
+Para referência em 3D com cara de desenho japonês: sombra dura em dois tons, contorno fino, olhos grandes pintados, cabelo em mechas grossas, céu e paredes com jeito de pintura. Um exemplo completo, com cenário, elenco e três cenas, está em `exemplos/anime/`. Leia para aprender a técnica e crie outro mundo e outro elenco: nunca reaproveite os de lá.
+
+- `luz_anime(altura, lado, sombra, cor, forca)` ou `luz(clima)`: chame antes de criar os objetos. `sombra` é a cor que tinge tudo que está no escuro.
+- `ceu_pintado(cima, baixo, claro, meio, escuro, nuvens, semente)`: nuvens gordas de anime. Para tempestade ou poente, mude as cinco cores.
+- `tipo` das formas: `pedra`, `tijolo`, `tabuas`, `reboco`, `palha`, `liso`, `luz`; sem tipo, sai pintado. `telhado(larg, fundo, alto, cor, pai, pos)` cobre de telhas. `malha_cores(pontos, faces, tons)` tem uma cor por ponto.
+- `Personagem`: penteado curto, bagunçado, preso, liso, tigela ou careca; `cabeca` 1.2 a 1.5; `rosto=dict(iris=, corado=, olho=, alto=, cilios=, olhos_com_cor=True)`. `a.rosto.acender([(1, 0), (1.3, 1)], cor)` acende os olhos. Vista cada um com peças próprias presas em `a.tronco` e `a.cabeca`.
+- **Cor seletiva:** crie com `with grupo('mae'):` e use `sem_cor('mundo', [(1, 0), (1.1, 1)])`. O que não tem grupo é `'mundo'`. Serve para o mundo ficar em preto e branco e só um personagem manter a cor.
+- `brilho(.4)` dá halo ao que é muito claro; `clarao(t, dura, cor)` estoura a tela.
+- No Short, `"qualidade": "alta"` e 24 quadros: cerca de 20 minutos de fábrica para cada 10 s. No longo, `"normal"` e 12 quadros: umas 4 a 5 horas para 8 minutos. Um plano a cada 1 s, close nos olhos, câmera baixa e silêncio antes do golpe são a gramática do gênero.
 
 ## cena2d
 

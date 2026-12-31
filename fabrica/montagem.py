@@ -9,23 +9,24 @@ from multiprocessing import get_context
 import cv2
 import numpy as np
 
-from . import animacao
+from . import animacao, voz_google
 from .base import Erro, QUADROS, TAMANHOS, TAXA, TRABALHO, ffmpeg
 from .cenas import Cena, enquadrar
 from .desenho import suave
 from .trilha import efeito, musica
-from .voz import falar
 
 ANTES = .12
 
 
-def tempos(r, avisar=None):
+def tempos(r, avisar=None, narrar=False):
     """Quanto dura cada cena: a fala manda. Guarda a hora de cada palavra no video inteiro."""
+    if narrar:  # So' na montagem final: a previa usa a voz da fabrica e nao gasta a cota do Google.
+        voz_google.preparar(r)
     linha, t = [], 0.
     for i, c in enumerate(r['cenas']):
         palavras, falado, extra = [], 0., {}
         if c['fala']:
-            audio, palavras = falar(c['fala'], c.get('voz', r['voz']), r['idioma'], float(c.get('velocidade', r['velocidade'])))
+            audio, palavras = voz_google.da_cena(r, c)
             falado = len(audio) / 24_000
             if c['visual']['tipo'] in ('cena3d', 'cena2d'):
                 extra = {'boca': animacao.boca(audio, falado, ANTES)}
@@ -135,7 +136,7 @@ def sonorizar(r, linha, saida, semente):
     voz, sons = np.zeros(n + TAXA, np.float32), np.zeros((n + 3 * TAXA, 2), np.float32)
     for c, l in zip(r['cenas'], linha):
         if c['fala']:
-            a = _dobrar(falar(c['fala'], c.get('voz', r['voz']), r['idioma'], float(c.get('velocidade', r['velocidade'])))[0])
+            a = _dobrar(voz_google.da_cena(r, c)[0])
             i = round((l['inicio'] + ANTES) * TAXA)
             voz[i:i + len(a)] += a[:len(voz) - i]
         for s in c.get('sons', []):
@@ -203,7 +204,7 @@ def montar(r, avisar=print, semente='', prazo=None):
 
 def previa(r, cenas=None):
     """Uma folha com dois momentos de cada cena, para olhar antes de montar o video inteiro."""
-    linha, dar, miudos, momentos = tempos(r), _acabamento(r), [], (.12, .45, .78, .97)
+    linha, dar, miudos, momentos = tempos(r, narrar=True), _acabamento(r), [], (.12, .45, .78, .97)
     r = animacao.preparar(r, linha, so=None if cenas is None else set(cenas), momentos=momentos)
     W, H = TAMANHOS[r['formato']]
     w = 480 if W > H else 270
