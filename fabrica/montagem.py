@@ -22,7 +22,7 @@ def tempos(r, avisar=None, narrar=False):
     """Quanto dura cada cena: a fala manda. Guarda a hora de cada palavra no video inteiro."""
     if narrar:  # So' na montagem final: a previa usa a voz da fabrica e nao gasta a cota do Google.
         voz_google.preparar(r)
-    linha, t = [], 0.
+    linha, t, taxa = [], 0., animacao.taxa(r)
     for i, c in enumerate(r['cenas']):
         palavras, falado, extra = [], 0., {}
         if c['fala']:
@@ -32,8 +32,8 @@ def tempos(r, avisar=None, narrar=False):
                 extra = {'boca': animacao.boca(audio, falado, ANTES)}
             palavras = [{'p': p['p'], 'de': p['de'] + ANTES, 'ate': p['ate'] + ANTES} for p in palavras]
         dur = max(falado + ANTES + float(c.get('pausa', .3)) if falado else 0, float(c.get('dur', 0)), .8)
-        n0, n1 = round(t * QUADROS), round((t + dur) * QUADROS)
-        linha.append({'inicio': n0 / QUADROS, 'dur': (n1 - n0) / QUADROS, 'quadros': n1 - n0, 'palavras': palavras, **extra})
+        n0, n1 = round(t * taxa), round((t + dur) * taxa)
+        linha.append({'inicio': n0 / taxa, 'dur': (n1 - n0) / taxa, 'quadros': n1 - n0, 'taxa': taxa, 'palavras': palavras, **extra})
         t += dur
         if avisar:
             avisar(i + 1, len(r['cenas']))
@@ -87,21 +87,23 @@ def _render(tarefa):
     r, linha, i, saida = tarefa
     cv2.setNumThreads(1)
     import imageio_ffmpeg
-    W, H = TAMANHOS[r['formato']]
+    (W, H), taxa = TAMANHOS[r['formato']], linha[i].get('taxa', QUADROS)
+    # Contorno fino e cor chapada mostram qualquer aperto do arquivo: a animacao 3D sai com folga.
+    jeito = ('fast', '17') if r['cenas'][i]['visual']['tipo'] == 'cena3d' else ('veryfast', '22')
     try:
         cena, dar = _abrir_cena(r, linha, i), _acabamento(r)
         nome, antes = r['cenas'][i].get('transicao', 'corte'), None
         if nome != 'corte' and i:
             antes = _abrir_cena(r, linha, i - 1).quadro(linha[i - 1]['dur'])
         # `ultrafast` nao: o YouTube recomprime, e o arquivo de entrada precisa estar limpo.
-        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', str(QUADROS), '-i', '-', '-an',
-               '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-threads', '2', '-g', '60', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-f', 'mp4', f'{saida}.parte']
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', str(taxa), '-i', '-', '-an',
+               '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-preset', jeito[0], '-crf', jeito[1], '-threads', '2', '-g', str(taxa * 2), '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-f', 'mp4', f'{saida}.parte']
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        inicio, passo = round(linha[i]['inicio'] * QUADROS), .38 if nome != 'escuro' else .6
+        inicio, passo = round(linha[i]['inicio'] * taxa), .38 if nome != 'escuro' else .6
         for n in range(linha[i]['quadros']):
-            q = cena.quadro(n / QUADROS)
-            if nome != 'corte' and (antes is not None or nome == 'clarao') and n / QUADROS < passo:
-                q = _transicao(nome, antes, q, n / QUADROS / passo)
+            q = cena.quadro(n / taxa)
+            if nome != 'corte' and (antes is not None or nome == 'clarao') and n / taxa < passo:
+                q = _transicao(nome, antes, q, n / taxa / passo)
             p.stdin.write(dar(q, inicio + n).tobytes())
         p.stdin.close()
         erro = p.stderr.read().decode(errors='replace')
@@ -120,7 +122,7 @@ def _marca(r, linha, i):
     c = [r['cenas'][i], linha[i]]
     if i and r['cenas'][i].get('transicao', 'corte') != 'corte':
         c += [r['cenas'][i - 1], linha[i - 1]]
-    return hashlib.sha256(json.dumps([c, r['estilo'], r['formato'], i, 3, r.get('mundo2d') if r['cenas'][i]['visual']['tipo'] == 'cena2d' else '', r.get('animacao')], sort_keys=True).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([c, r['estilo'], r['formato'], i, 4, r.get('mundo2d') if r['cenas'][i]['visual']['tipo'] == 'cena2d' else '', r.get('animacao')], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _dobrar(a):

@@ -10,12 +10,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .base import Erro, FONTES, RAIZ, TAMANHOS, TRABALHO
+from . import remoto, sistema
+from .base import Erro, FONTES, QUADROS, RAIZ, TAMANHOS, TRABALHO
 
 BLENDER = Path(os.environ.get('FABRICA_BLENDER', '/opt/fabrica3d/bin/python'))
-#: parte do tamanho final e amostras de luz por ponto
+#: parte do tamanho final e amostras de luz por ponto, na nuvem
 QUALIDADES = {'rapida': (.5, 3), 'normal': (.6667, 4), 'alta': (.8334, 10)}
-VERSAO = 1
+#: com placa de video, o PC do dono desenha cada ponto do quadro final, em mais quadros
+QUALIDADES_DO_PC, QUADROS_DO_PC = {'rapida': 10, 'normal': 14, 'alta': 20}, 30
+VERSAO = 2
 
 
 class Falta(Exception):
@@ -35,16 +38,41 @@ def boca(audio, dur, antes=0.):
     return [0.] * round(antes * 30) + [round(float(x), 2) for x in v]
 
 
-def ajustes(r, v):
+def ajustes(r, v, placa=False):
     """Quadros por segundo e qualidade, com o que a receita pede."""
     a, tres, short = {**(r.get('animacao') or {}), **{k: v[k] for k in ('quadros', 'qualidade') if v.get(k)}}, v['tipo'] == 'cena3d', r['formato'] == 'short'
-    return int(a.get('quadros') or ((24 if short else 15) if tres else 15)), a.get('qualidade') or ('normal' if short else 'rapida')
+    pedidos = int(a.get('quadros') or 0)
+    # Ate' 12 e' escolha de estilo, como na massinha. O resto era economia, e com a placa nao precisa.
+    quadros = (pedidos if 0 < pedidos <= 12 else QUADROS_DO_PC) if placa and tres else min(30, pedidos or ((24 if short else 15) if tres else 15))
+    return quadros, a.get('qualidade') or ('normal' if short or placa else 'rapida')
 
 
-def _dados(r, c, l, rascunho):
+def taxa(r):
+    """Quadros por segundo do video pronto. Decidida uma vez por trabalho: se ela mudasse no meio, as cenas prontas seriam perdidas."""
+    if not any(c['visual']['tipo'] == 'cena3d' for c in r['cenas']):
+        return QUADROS
+    guardada = TRABALHO / 'taxa.json'
+    try:
+        quem = sistema.ficha()['id']
+    except Exception:  # noqa: BLE001 - receita feita a' mao, sem trabalho do sistema
+        quem = ''
+    antes = json.loads(guardada.read_text()) if guardada.exists() else {}
+    if quem and antes.get('trabalho') == quem:
+        return antes['taxa']
+    pc = remoto.situacao()
+    t = QUADROS_DO_PC if pc and pc['placa'] else QUADROS
+    if quem:
+        TRABALHO.mkdir(parents=True, exist_ok=True)
+        guardada.write_text(json.dumps({'trabalho': quem, 'taxa': t}))
+    return t
+
+
+def _dados(r, c, l, rascunho, placa=False):
     v, (W, H) = c['visual'], TAMANHOS[r['formato']]
-    fps, qualidade = ajustes(r, v)
+    fps, qualidade = ajustes(r, v, placa)
     parte, amostras = (.25 if W > H else .3334, 3) if rascunho else QUALIDADES[qualidade]
+    if placa:
+        parte, amostras = 1., QUALIDADES_DO_PC[qualidade]
     e = r['estilo']
     return {'dur': l['dur'], 'fps': fps, 'W': round(W * parte / 2) * 2, 'H': round(H * parte / 2) * 2, 'palavras': l['palavras'], 'cores': {k: e[k] for k in ('fundo', 'texto', 'destaque', 'apoio')},
             'boca': l.get('boca', []), 'amostras': amostras, 'mundo': r.get('mundo3d') or '', 'codigo': v['codigo'], 'fontes': str(FONTES), 'caprichado': qualidade == 'alta' and not rascunho}
@@ -100,12 +128,18 @@ def preparar(r, linha, avisar=print, prazo=None, so=None, momentos=None):
     tres = [i for i, c in enumerate(r['cenas']) if c['visual']['tipo'] == 'cena3d' and (so is None or i in so)]
     if not tres:
         return r
-    instalar(avisar)
+    pc = remoto.situacao() if not momentos else None
+    if not pc:
+        instalar(avisar)
     r = {**r, 'cenas': [{**c, 'visual': dict(c['visual'])} for c in r['cenas']]}
     planos = []
     for i in tres:
         d = _dados(r, r['cenas'][i], linha[i], bool(momentos))
         n = max(1, math.ceil(linha[i]['dur'] * d['fps']))
+        if not momentos:  # Cena que o PC ja' entregou vale mesmo que ele tenha sido desligado depois.
+            melhor = _dados(r, r['cenas'][i], linha[i], False, True)
+            if (pc and pc['placa']) or all((pasta(melhor) / a).exists() for a in ('meta.json', f'{n - 1:05}.jpg')):
+                d = melhor
         quais = sorted({min(n - 1, int(linha[i]['dur'] * m * d['fps'])) for m in momentos}) if momentos else list(range(n))
         p = pasta(d)
         r['cenas'][i]['visual']['_quadros'] = str(p)
@@ -113,6 +147,16 @@ def preparar(r, linha, avisar=print, prazo=None, so=None, momentos=None):
         faltam = [q for q in quais if not (p / f'{q:05}.jpg').exists()]
         if faltam or not (p / 'meta.json').exists():
             planos.append((i, d, faltam or quais[:1], p))
+    if pc and planos:
+        sobram = remoto.desenhar([(i, d, max(1, math.ceil(linha[i]['dur'] * d['fps'])), p) for i, d, _, p in planos], avisar, prazo or math.inf, Falta)
+        planos = []
+        if sobram:
+            instalar(avisar)
+        for i, *_ in sobram:  # Na nuvem, no tamanho que cabe no tempo dela.
+            d = _dados(r, r['cenas'][i], linha[i], False)
+            p = pasta(d)
+            r['cenas'][i]['visual']['_quadros'] = str(p)
+            planos.append((i, d, [q for q in range(max(1, math.ceil(linha[i]['dur'] * d['fps']))) if not (p / f'{q:05}.jpg').exists()] or [0], p))
     total, estado = sum(len(x[2]) for x in planos), {'feitos': 0, 'inicio': time.time(), 'aviso': time.time()}
 
     def contar():
@@ -147,13 +191,18 @@ class Tela3D:
         alvo = int(t * self.fps + 1e-6)
         n = alvo if (self.pasta / f'{alvo:05}.jpg').exists() else min(self.tem, key=lambda k: abs(k - alvo))
         if n != self.n:
-            q = cv2.resize(cv2.imread(str(self.pasta / f'{n:05}.jpg')), (self.W, self.H), interpolation=cv2.INTER_CUBIC)
+            q = cv2.imread(str(self.pasta / f'{n:05}.jpg'))
+            inteiro = q.shape[1] == self.W
+            if not inteiro:
+                q = cv2.resize(q, (self.W, self.H), interpolation=cv2.INTER_CUBIC)
             if self.brilho:  # Halo: so' o que ja' esta' muito claro se espalha.
                 p = cv2.resize(q, (self.W // 4, self.H // 4), interpolation=cv2.INTER_AREA).astype(np.float32)
                 p *= np.clip((p.max(2, keepdims=True) - 205) / 50, 0, 1)
                 halo = cv2.GaussianBlur(p, (0, 0), self.W / 240) * .6 + cv2.GaussianBlur(p, (0, 0), self.W / 70) * .5
                 halo = cv2.resize(halo, (self.W, self.H)) * self.brilho
                 q = (255 - (255 - q.astype(np.float32)) * (1 - np.clip(halo, 0, 255) / 255)).astype(np.uint8)
+                self.q, self.n = q, n
+            elif inteiro:  # Ja' veio no tamanho final: mexer aqui so' criaria degraus nas bordas.
                 self.q, self.n = q, n
             else:  # Devolve a nitidez que o aumento tira.
                 self.q, self.n = cv2.addWeighted(q, 1.45, cv2.GaussianBlur(q, (0, 0), 2.2), -.45, 0), n

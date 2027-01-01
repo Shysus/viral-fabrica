@@ -110,8 +110,8 @@ def conferir(r):
     if m['clima'] not in (*CLIMAS, 'nenhuma'):
         erros.append(f'musica.clima: use {", ".join(CLIMAS)} ou nenhuma')
     an = r.get('animacao') or {}
-    if an.get('quadros') is not None and an['quadros'] not in (8, 10, 12, 15, 24, 30):
-        erros.append('animacao.quadros: use 8, 10, 12, 15, 24 ou 30 por segundo')
+    if an.get('quadros') is not None and an['quadros'] not in (8, 10, 12, 15, 24, 30, 35):
+        erros.append('animacao.quadros: use 8, 10, 12, 15, 24, 30 ou 35 por segundo')
     if an.get('qualidade') not in (None, 'rapida', 'normal', 'alta'):
         erros.append('animacao.qualidade: use rapida, normal ou alta')
     for m in MUNDOS.values():

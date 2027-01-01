@@ -11,12 +11,15 @@ import time
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+import numpy as np
+from mathutils import Euler, Matrix, Quaternion, Vector
 
 # Preenchidos por _abrir: valem dentro da cena.
 dur, fps, W, H, palavras, cores = 5., 24, 1280, 720, [], {}
 _boca, _faixas, _a_cada, _planos, _visual, _balanco, _FONTES = [], [], [], [], 'boneco', 0., Path('.')
 _mats = {}
+_tremores = []
+_depois = []  # Roda depois dos personagens: o que esta' na mao e o que balanca.
 
 
 # ===== tempo =====
@@ -102,6 +105,41 @@ def flutuar(o, altura=.08, periodo=2.4, fase=0.):
     z = o.location.z
     _a_cada.append(lambda t: setattr(o.location, 'z', z + altura * math.sin((t / periodo + fase) * math.tau)))
     return o
+
+
+# ===== peso =====
+class _Mola:
+    """Um valor que persegue o alvo com peso: acelera, passa um pouco e assenta. Nada no corpo muda de velocidade na hora."""
+
+    def __init__(self, rapidez=15., freio=.78):
+        self.w, self.z, self.x, self.t = rapidez, freio, None, None
+
+    def ir(self, alvo, t):
+        alvo = np.asarray(alvo, float)
+        if self.x is None or t <= 0 or self.x.shape != alvo.shape:
+            self.x, self.v, self.t = alvo.copy(), np.zeros_like(alvo), t
+            return self.x
+        d = t - self.t
+        if d > 0:
+            n = max(1, math.ceil(d * self.w * 4))
+            for _ in range(n):
+                self.v += (self.w ** 2 * (alvo - self.x) - 2 * self.z * self.w * self.v) * d / n
+                self.x = self.x + self.v * d / n
+            self.t = t
+        return self.x
+
+
+def _mundo(o):
+    """Onde o objeto esta' agora, sem esperar o Blender recalcular a cena."""
+    r = o.rotation_quaternion if o.rotation_mode == 'QUATERNION' else o.rotation_euler
+    m = Matrix.LocRotScale(o.location, r, o.scale)
+    return _mundo(o.parent) @ o.matrix_parent_inverse @ m if o.parent else m
+
+
+def _alvo(a):
+    """Um alvo pode ser um ponto, um objeto ou uma funcao que diz o ponto."""
+    a = a() if callable(a) else a
+    return _mundo(a).translation if hasattr(a, 'matrix_world') else Vector(a)
 
 
 # ===== cor e material =====
@@ -516,6 +554,62 @@ GESTOS = {
 CORPOS = {'normal': (1, 1, 1), 'gordo': (1.5, 1.45, .95), 'magro': (.8, .8, 1.08), 'forte': (1.32, 1.1, 1.02), 'crianca': (.86, .86, .7), 'palito': (.34, .34, 1.05)}
 
 
+#: quanto cada dedo dobra na base e no meio (indicador, medio, anelar, minimo) e o polegar
+MAOS = {
+    'relaxada': ((16, 24), (20, 28), (25, 32), (30, 36), (14, 16)), 'aberta': ((-4, 4), (-2, 3), (-2, 4), (-5, 5), (-18, -4)), 'punho': ((82, 96), (84, 98), (84, 98), (82, 96), (46, 58)),
+    'segura': ((54, 66), (56, 68), (58, 68), (58, 66), (44, 40)), 'copo': ((34, 46), (36, 48), (38, 48), (40, 48), (26, 24)), 'pinca': ((35, 58), (36, 82), (64, 86), (76, 90), (72, -9)), 'aponta': ((0, 3), (80, 96), (84, 98), (82, 96), (46, 54))}
+
+
+def _lado(mao):
+    if mao not in ('d', 'e'):
+        raise ValueError("mao: use 'd' (direita da tela, com a pessoa de frente) ou 'e'")
+    return 1 if mao == 'd' else 0
+
+
+class _Mao:
+    """Palma, quatro dedos de duas partes e polegar. Com o braco caido, os dedos apontam para baixo e a palma olha para o corpo."""
+
+    def __init__(self, no, l, pele, k=1.):
+        self.l, self.poses, self.mola, self.dedos = l, [(0, 'relaxada')], _Mola(24, .85), []
+        g = ponto((0, 0, .035), no)
+        g.scale = (k,) * 3
+        esfera((0, 0, -.055), (.036, .064, .066), pele, None, g)
+        for i, (y, z, c, r) in enumerate(((-.046, -.1, .05, .0205), (-.0155, -.112, .054, .0215), (.0155, -.108, .051, .0205), (.045, -.094, .042, .0185))):
+            base = ponto((0, y, z), g)
+            capsula((0, 0, .016), (0, 0, -c), r, pele, None, base, raio2=r * .95)
+            meio = ponto((0, 0, -c), base)
+            capsula((0, 0, 0), (0, 0, -c * .8), r * .95, pele, None, meio, raio2=r * .82)
+            self.dedos.append((base, meio))
+        d = Vector((-l * .3, -.78, -.62)).normalized()
+        self.eixo = d.cross(Vector((-l * .9, .45, -.25))).normalized()
+        self.q0 = d.to_track_quat('-Z', 'X')
+        self.pol = ponto((-l * .006, -.043, -.03), g)
+        self.pol.rotation_mode = 'QUATERNION'
+        capsula((0, 0, .012), (0, 0, -.05), .024, pele, None, self.pol, raio2=.0215)
+        self.pol2 = ponto((0, 0, -.05), self.pol)
+        self.pol2.rotation_mode = 'QUATERNION'
+        capsula((0, 0, 0), (0, 0, -.036), .0215, pele, None, self.pol2, raio2=.018)
+        self.g = g
+
+    def pega(self, jeito, raio):
+        """Onde fica o centro do que a mao segura, nas medidas da mao."""
+        return Vector((-self.l * .079, -.045, -.101)) if jeito == 'pinca' else Vector((-self.l * (.034 + raio), -.004, -.098))
+
+    def rumo(self, jeito):
+        """Para onde aponta o lado de cima (z) do objeto: no cabo, para o lado do polegar; no lapis, para tras, apoiado no no' do indicador."""
+        return (Vector((self.l * .694, -.397, .601)) if jeito == 'pinca' else Vector((0, -1, 0))).to_track_quat('Z', 'X')
+
+    def quadro(self, t):
+        nome = [x for q, x in self.poses if q <= t + 1e-6][-1:] or [self.poses[0][1]]
+        alvo = MAOS[nome[0]] if isinstance(nome[0], str) else nome[0]
+        x = self.mola.ir([v for d in alvo for v in d], t)
+        for i, (a, b) in enumerate(self.dedos):
+            a.rotation_euler = (math.radians((i - 1.5) * (4. if x[0] < 25 else 1.)), math.radians(self.l * x[2 * i]), 0)
+            b.rotation_euler = (0, math.radians(self.l * x[2 * i + 1]), 0)
+        self.pol.rotation_quaternion = Quaternion(self.eixo, math.radians(x[8])) @ self.q0
+        self.pol2.rotation_quaternion = self.q0.inverted() @ Quaternion(self.eixo, math.radians(x[9])) @ self.q0
+
+
 class Personagem:
     """Uma pessoa de corpo inteiro. Os pes ficam em `pos`; ela olha para a camera, ou para `virado` graus (90 e' a direita da tela)."""
 
@@ -539,17 +633,22 @@ class Personagem:
                 torno([(.24 * lx, .12), (.3 * lx, 0), (.46 * lx, -.34), (.44 * lx, -.35), (.2 * lx, .02)], (0, 0, 0), roupa, None, self.tronco)
             else:
                 esfera((0, 0, -.03), (.25 * lx, .21 * ly, .16), calca, None, self.tronco)
-        self.bracos, self.pernas = [], []
+        self.agacha = [(0, 0.)]
+        self.bracos, self.pernas, self.maos_, self.alcances, self.pulsos, self.encara = [], [], [], {0: [], 1: []}, {0: [(0, (0, 0, 0))], 1: [(0, (0, 0, 0))]}, []
+        self.molas = {k: _Mola(*v) for k, v in {'b0': (13, .74), 'b1': (13, .74), 'a0': (15, .86), 'a1': (15, .86), 'k0': (11, 1.), 'k1': (11, 1.), 'p0': (16, .8), 'p1': (16, .8), 'c': (10, .82), 'q': (13, .9), 'l': (11, .9)}.items()}
         for l in (-1, 1):
             ombro = ponto((l * (.07 if fino else .29 * lx), 0, t * .86), self.tronco)
+            ombro.rotation_mode = 'QUATERNION'
             a, b, rb = .34 * (.8 + .2 * lz), .32 * (.8 + .2 * lz), .045 if fino else .085 * (.75 + .25 * lx)
             capsula((0, 0, 0), (0, 0, -a), rb, manga, None, ombro)
             cot = ponto((0, 0, -a), ombro)
+            self.comp = (a, b + .05 + .1)  # braco, e do cotovelo ao meio da palma
             capsula((0, 0, 0), (0, 0, -b), rb * .95, manga if manga == roupa else pele, None, cot, raio2=rb * .85)
             mao = ponto((0, 0, -b - .05), cot)
-            esfera((0, 0, -.02), (.085, .065, .1) if not fino else .07, pele, 'pele' if _visual == 'realista' else None, mao)
-            if not fino:
-                capsula((-l * .06, -.03, .01), (-l * .1, -.06, -.04), .03, pele, 'pele' if _visual == 'realista' else None, mao)
+            if not fino:  # No visual antigo, a mao era uma bolinha: nada parecia seguro por ela.
+                self.maos_.append(_Mao(mao, l, pele, 1.18 * (.85 + .15 * lx)))
+            else:
+                esfera((0, 0, -.02), .07, pele, None, mao)
             self.bracos.append((ombro, cot, mao, l))
             coxa = ponto((l * (.05 if fino else .13 * lx), 0, 0), self.quadril)
             m, rp = self.perna / 2, .05 if fino else .11 * (.8 + .2 * lx)
@@ -660,6 +759,31 @@ class Personagem:
                 raise ValueError(f'gesto "{g}" nao existe: use {", ".join(GESTOS)}')
         return self
 
+    def alcancar(self, mao, lista):
+        """A mao vai ate' um ponto do mundo e fica la'; None devolve o braco ao gesto. mao: 'd' (direita da tela) ou 'e'. [(0, None), (1.2, (.4, -.5, 1.1)), (2.4, None)]."""
+        self.alcances[_lado(mao)] = sorted(lista, key=lambda x: x[0])
+        return self
+
+    def mao(self, mao, lista):
+        """A forma dos dedos: relaxada, aberta, punho, segura, copo, pinca, aponta. 'aberta' ou [(0, 'relaxada'), (1, 'aberta')]."""
+        lista = [(0, lista)] if isinstance(lista, str) else sorted(lista)
+        for _, g in lista:
+            if g not in MAOS:
+                raise ValueError(f'mao "{g}" nao existe: use {", ".join(MAOS)}')
+        for i in ((0, 1) if mao == 'as duas' else (_lado(mao),)):
+            self.maos_[i].poses = lista if lista[0][0] <= 0 else [(0, 'relaxada'), *lista]
+        return self
+
+    def pulso(self, mao, lista):
+        """Gira a mao em graus: (dobra, inclina, torce). Torcer 90 vira a palma para cima ou para baixo."""
+        self.pulsos[_lado(mao)] = [(0, lista)] if isinstance(lista[0], (int, float)) else sorted(lista)
+        return self
+
+    def encarar(self, lista):
+        """A cabeca e os olhos acompanham um ponto, um objeto ou outra pessoa: [(0, None), (1, lapis)]. None solta."""
+        self.encara = [(0, lista)] if not isinstance(lista, list) else sorted(lista, key=lambda x: x[0])
+        return self
+
     def ir(self, pontos):
         """[(0, (-3, 0)), (2, (0, 0))]: anda ou corre conforme a velocidade, virada para onde vai. Parada, volta a olhar para `virado`."""
         self.caminho = [(q, (*p, 0) if len(p) == 2 else tuple(p)) for q, p in pontos]
@@ -679,11 +803,85 @@ class Personagem:
         self.senta = [(de, altura)]
         return self
 
-    def _braco(self, i, g, vai, t):
-        a = [GESTOS[x][i] for q, x in self.gestos if q <= t] or [GESTOS[self.gestos[0][1]][i]]
-        q = max([q for q, _ in self.gestos if q <= t], default=0)
-        k = _curva((t - q) / .42, 'elastico') if len(a) > 1 else 1.
-        return [x + (y - x) * k for x, y in zip(a[-2] if len(a) > 1 else a[-1], a[-1])]
+    def agachar(self, lista):
+        """Dobra os joelhos e inclina o corpo, para pegar algo no chao: [(0, 0), (.4, 1), (1.6, 1), (2, 0)]."""
+        self.agacha = lista
+        return self
+
+    def _fora(self, p):
+        """A mao nao atravessa a cabeca nem a barriga: encosta e para."""
+        k = self.cabeca.scale.z
+        for c, r in ((self.cabeca.location + Vector((0, 0, .42 * k)), Vector(self.rx) * k + Vector((.1, .1, .1))), (Vector((0, 0, .28 * self.lz)), Vector((.3, .29, .42)))):
+            q = Vector([a / b for a, b in zip(p - c, r)])
+            if 1e-4 < q.length < 1:
+                q.normalize()
+                p = c + Vector([a * b for a, b in zip(q, r)])
+        return p
+
+    def _inclina(self, t):
+        """Braco curto para o alvo: a pessoa vira o ombro e inclina o corpo, como qualquer um faria."""
+        soma = np.zeros(3)
+        for i, (_, _, _, l) in enumerate(self.bracos):
+            agora = [a for q, a in self.alcances[i] if q <= t + 1e-6][-1:]
+            if not agora or agora[0] is None:
+                continue
+            d = _mundo(self.raiz).inverted() @ _alvo(agora[0]) - Vector((self.bracos[i][0].location.x, 0, self.quadril.location.z + .533 * self.lz))
+            falta = d.length - .93 * sum(self.comp)
+            if falta > 0 and d.z < .2:  # Para o alto, ninguem se dobra: estica o braco.
+                plano_, alto = max(1e-4, math.hypot(d.x, d.y)), .533 * self.lz
+                frente, lado = -d.y / plano_, d.x / plano_
+                soma += (max(-.3, min(.42, falta * frente * .6 / alto)), max(-.35, min(.35, falta * lado * .7 / alto)), -l * max(0., min(.6, falta * frente * .8 / abs(self.bracos[i][0].location.x))))
+        return np.clip(soma, (-.3, -.35, -.6), (.6, .35, .6))
+
+    def _encarar(self, t):
+        agora = [a for q, a in self.encara if q <= t + 1e-6][-1:]
+        if not self.encara:
+            return
+        alvo = np.zeros(3)
+        if agora and agora[0] is not None:
+            a = agora[0].cabeca if isinstance(agora[0], Personagem) else agora[0]
+            p = _alvo(a) if not isinstance(agora[0], Personagem) else _mundo(a) @ Vector((0, 0, .42))
+            d = _mundo(self.tronco).inverted() @ p - self.cabeca.location - Vector((0, 0, .42 * self.cabeca.scale.z))
+            gira, sobe = math.degrees(math.atan2(d.x, -d.y)), math.degrees(math.atan2(d.z, math.hypot(d.x, d.y)))
+            alvo = np.array([max(-62., min(62., gira)) * .82, max(-34., min(40., sobe)) * .75, 1.])
+        x = self.molas['c'].ir(alvo, t)
+        r = self.cabeca.rotation_euler
+        r.x, r.z = r.x * (1 - .5 * x[2]) - math.radians(x[1]), r.z * (1 - .8 * x[2]) + math.radians(x[0])
+        # Os olhos chegam antes da cabeca.
+        if alvo[2]:
+            e = alvo[:2] - x[:2]
+            self.rosto.mira = (max(-1., min(1., (e[0] + alvo[0] * .22) / 26)), max(-1., min(1., (e[1] + alvo[1] * .22) / 22)))
+        else:
+            self.rosto.mira = None
+
+    def _braco(self, i, t):
+        a = [GESTOS[x][i] for q, x in self.gestos if q <= t + 1e-6] or [GESTOS[self.gestos[0][1]][i]]
+        return self.molas[f'b{i}'].ir(a[-1], t)
+
+    def _ate(self, i, t, ombro, l):
+        """Dobra o ombro e o cotovelo para a palma chegar ao alvo. Devolve a forca do alcance e as duas juntas."""
+        lista = self.alcances[i]
+        agora = [a for q, a in lista if q <= t + 1e-6][-1:]
+        forca = float(self.molas[f'k{i}'].ir([1. if agora and agora[0] is not None else 0.], t)[0])
+        ponto_ = next((a for q, a in reversed(lista) if q <= t + 1e-6 and a is not None), None)
+        if ponto_ is None or forca < .004:
+            self.molas[f'a{i}'].x = None
+            return 0., None, None
+        inv = _mundo(self.tronco).inverted()
+        d = self._fora(inv @ Vector(self.molas[f'a{i}'].ir(tuple(_alvo(ponto_)), t))) - ombro.location
+        (a, b), n = self.comp, max(d.length, 1e-4)
+        m = min(max(n, abs(a - b) + .02), (a + b) * .996)
+        u = d / n
+        polo = Vector((l * .55, .5, -.75))
+        polo = (polo - u * polo.dot(u)).normalized()
+        c = (a * a + m * m - b * b) / (2 * a * m)
+        cot = u * (a * c) + polo * (a * math.sqrt(max(0., 1 - c * c)))
+        z, f = -cot.normalized(), (u * m - cot).normalized()
+        y = -(f - z * f.dot(z))
+        y = y.normalized() if y.length > 1e-4 else Vector((0, 1, 0))
+        x = y.cross(z).normalized()
+        q = Matrix((x, y, z)).transposed().to_quaternion()
+        return forca, q, math.acos(max(-1., min(1., f.dot(-z))))
 
     def _quadro(self, t):
         p, vel, rumo, fase = self.pos, 0., None, 0.
@@ -718,27 +916,311 @@ class Personagem:
         self.raiz.location = (p[0], p[1], p[2] + z * self.h)
         self.raiz.rotation_euler = (0, 0, math.radians(self.vira))
         respira = math.sin(t * 2.1 + self.rosto.semente)
-        baixa = dobra * .2 + (1 - math.cos(anda * .28)) * .3
+        agacha = float(self.molas['q'].ir([entre(self.agacha, t)], t)[0])
+        ang = math.acos(1 - .46 * min(1., max(0., agacha)))
+        baixa = dobra * .2 + (1 - math.cos(anda * .28)) * .3 + self.perna * .46 * min(1., max(0., agacha))
         self.quadril.location.z = (self.perna + .06 - baixa) * (1 - sentada) + sentada * (self.senta[0][1] / self.h + .1 if self.senta else 0)
-        self.tronco.rotation_euler = (math.radians(4 * anda + 14 * corre + 10 * dobra - 1.2 * respira * .3), 0, math.radians(7 * s * anda))
+        estica = self.molas['l'].ir(self._inclina(t), t)
+        self.tronco.rotation_euler = (math.radians(4 * anda + 14 * corre + 10 * dobra + 30 * agacha - 1.2 * respira * .3) + estica[0], estica[1], math.radians(7 * s * anda) + estica[2])
         self.tronco.scale = (1 + .006 * respira, 1 + .012 * respira, 1 - .1 * dobra)
         n = math.sin(t * 5.3 + 1) * math.sin(t * 1.7)
-        self.cabeca.rotation_euler = (math.radians(5 * voz * abs(n) + 1.5 * respira), math.radians(3.2 * math.sin(t * 1.3 + self.rosto.semente) * (1 if voz else .5)), math.radians(4 * math.sin(t * .9)) - self.tronco.rotation_euler.z)
+        self.cabeca.rotation_euler = (math.radians(5 * voz * abs(n) + 1.5 * respira - 16 * agacha) - estica[0] * .8, math.radians(3.2 * math.sin(t * 1.3 + self.rosto.semente) * (1 if voz else .5)), math.radians(4 * math.sin(t * .9)) - self.tronco.rotation_euler.z)
+        self._encarar(t)
         for i, (ombro, cot, _, l) in enumerate(self.bracos):
-            lado, frente, dob, dentro = self._braco(i, None, None, t)
+            lado, frente, dob, dentro = self._braco(i, t)
             if self.gestos and [g for q, g in self.gestos if q <= t][-1:] == ['acena'] and l > 0:
                 lado += 16 * math.sin(t * 11)
             solto = max(0., 1 - lado / 60)
             frente += (-l * s) * (30 + 32 * corre) * anda * solto + voz * 7 * math.sin(t * 6 + i)
             dob += (18 + 62 * corre) * anda * solto + voz * 9 * abs(math.sin(t * 4.1 + i * 2))
-            ombro.rotation_euler = (-math.radians(frente), -l * math.radians(lado + 1.5 * respira), 0)
-            cot.rotation_euler = (-math.radians(dob), 0, -l * math.radians(dentro))
+            qo, qc = Euler((-math.radians(frente), -l * math.radians(lado + 1.5 * respira), 0)).to_quaternion(), Euler((-math.radians(dob), 0, -l * math.radians(dentro))).to_quaternion()
+            k, q1, dobra_ = self._ate(i, t, ombro, l)
+            if k:
+                qo, qc = qo.slerp(q1, min(1., k)), qc.slerp(Quaternion((1, 0, 0), -dobra_), min(1., k))
+            ombro.rotation_quaternion, cot.rotation_mode, cot.rotation_quaternion = qo, 'QUATERNION', qc
+            _.rotation_euler = [math.radians(v) for v in self.molas[f'p{i}'].ir(entre(self.pulsos[i], t), t)]
+            if self.maos_:
+                self.maos_[i].quadro(t)
         for coxa, joelho, pe, l in self.pernas:
             f = l * s * (26 + 24 * corre) * anda
             j = max(0., -math.cos(fase + (0 if l > 0 else math.pi)) * (34 + 48 * corre)) * anda + 6 * anda
-            coxa.rotation_euler = (-math.radians(f + 38 * dobra + 88 * sentada), 0, 0)
-            joelho.rotation_euler = (math.radians(j + 76 * dobra + 86 * sentada), 0, 0)
-            pe.rotation_euler = (-math.radians(-f * .3 + j * .35 + 38 * dobra), 0, 0)
+            coxa.rotation_euler = (-math.radians(f + 38 * dobra + 88 * sentada) - ang, 0, 0)
+            joelho.rotation_euler = (math.radians(j + 76 * dobra + 86 * sentada) + 2 * ang, 0, 0)
+            pe.rotation_euler = (-math.radians(-f * .3 + j * .35 + 38 * dobra) - ang, 0, 0)
+
+
+# ===== coisas que tem peso =====
+_coisas = {}
+
+
+class _Coisa:
+    def __init__(self, o):
+        self.o, self.ev, self.esc, self.t, self.em = o, [], o.scale.copy(), None, None
+        giro = o.matrix_basis.to_quaternion()
+        o.rotation_mode, o.rotation_quaternion = 'QUATERNION', giro
+        self.pai = o.parent
+        if o.parent:  # Um chapeu na cabeca: acompanha ela ate' alguem tirar ou o vento levar.
+            m = _mundo(o)
+            self.preso = _mundo(o.parent).inverted() @ m
+            o.parent, self.esc = None, m.to_scale()
+            o.location, o.rotation_quaternion, o.scale = m.translation, m.to_quaternion(), self.esc
+        self.p, self.q, self.v, self.w = o.location.copy(), o.rotation_quaternion.copy(), Vector(), Vector()
+        self.p0, self.q0 = self.p.copy(), self.q.copy()
+        _depois.append(self.quadro)
+
+    def _na_mao(self, e):
+        mao = e['pessoa'].maos_[e['lado']]
+        m = _mundo(mao.g)
+        giro = m.to_quaternion() @ mao.rumo(e['jeito']) @ Euler([math.radians(x) for x in e['giro']]).to_quaternion()
+        return m @ mao.pega(e['jeito'], e['raio'] / max(1e-6, m.to_scale().x)), giro, Vector([a * b for a, b in zip(e['no'], self.esc)])
+
+    def quadro(self, t):
+        if t <= 0:
+            self.p, self.q, self.v, self.w, self.em, self.t = self.p0.copy(), self.q0.copy(), Vector(), Vector(), None, 0.
+        d = max(0., t - (self.t if self.t is not None else t))
+        agora = [e for e in self.ev if e['t'] <= t + 1e-6][-1:]
+        if not agora and self.pai:
+            m, antes = _mundo(self.pai) @ self.preso, self.p.copy()
+            self.p, self.q = m.translation, m.to_quaternion()
+            if d:
+                self.v = self.v.lerp((self.p - antes) / d, .6)
+        if agora:
+            e, antes = agora[0], self.p.copy()
+            if e is not self.em and e['tipo'] == 'mao' and e['t'] > 0:
+                palma, _, no = self._na_mao(e)
+                longe = (palma - self.p - self.q @ no).length
+                if longe > .17:
+                    raise ValueError(f"cena, linha {e['linha']}: aos {t:.1f} s a mao esta' a {longe:.2f} m do objeto, e ele voaria ate' ela. Aproxime a pessoa, agache ou leve a mao antes com alcancar(em(objeto))")
+            if e is not self.em:
+                self.em, self.de = e, (self.p.copy(), self.q.copy())
+                if e['tipo'] == 'solta':
+                    self.v, self.w, self.parada = self.v * .8 + Vector(e['impulso']), Vector(e['gira']), 0.
+            if e['tipo'] == 'solta':
+                self._cai(e, d)
+            else:
+                # Ele gira em volta do ponto que a mao segura, e nao do meio dele.
+                p, q, no = self._na_mao(e) if e['tipo'] == 'mao' else (Vector(e['pos']), Euler([math.radians(x) for x in e['giro']]).to_quaternion(), Vector())
+                k = suave((t - e['t']) / e['tempo']) if e['tempo'] and e['t'] > 0 else 1.
+                q0 = self.de[1]
+                self.q = q0.slerp(q, k)
+                self.p = (self.de[0] + q0 @ no).lerp(p, k) - self.q @ no
+                if d:
+                    self.v = self.v.lerp((self.p - antes) / d, .6)
+        self.t = t
+        self.o.location, self.o.rotation_quaternion = self.p, self.q
+
+    def _cai(self, e, d):
+        n = max(1, math.ceil(d * 240))
+        h = d / n
+        eixo, chao_ = Vector(e['eixo']), e['piso'] + e['altura']
+        for _ in range(n):
+            self.v.z -= 9.8 * h
+            self.p += self.v * h
+            if self.w.length > 1e-4:
+                self.q = Quaternion(self.w.normalized(), self.w.length * h) @ self.q
+            # Comprida e inclinada, ela toca o chao com a ponta, antes do meio.
+            ponta = abs((self.q @ eixo).z) * e['meio']
+            if self.p.z < chao_ + ponta * .9:
+                deita = self.q @ eixo
+                plano = Vector((deita.x, deita.y, 0))
+                if plano.length > 1e-3 and e['meio'] > 0:
+                    self.q = Quaternion().slerp(deita.rotation_difference(plano), min(1., h * 26)) @ self.q
+                if self.p.z < chao_:
+                    self.p.z = chao_
+                    if self.v.z < 0:
+                        self.v.z = -self.v.z * e['quica'] if self.v.z < -.55 else 0.
+                        self.w *= .55
+                atrito = math.exp(-h * e['atrito'])
+                self.v.x, self.v.y = self.v.x * atrito, self.v.y * atrito
+                self.w *= math.exp(-h * 9)
+
+
+def _coisa(o):
+    if o.name not in _coisas:
+        _coisas[o.name] = _Coisa(o)
+    return _coisas[o.name]
+
+
+def _evento(o, **e):
+    c = _coisa(o)
+    c.ev = sorted([x for x in c.ev if abs(x['t'] - e['t']) > 1e-6] + [e], key=lambda x: x['t'])
+    return o
+
+
+def segurar(o, pessoa, mao='d', de=0., jeito='segura', no=(0, 0, 0), giro=(0, 0, 0), raio=.03, tempo=.16):
+    """Prende `o` na mao a partir de `de`, e fecha os dedos nele. Fica la' ate' outro segurar, pousar ou soltar.
+
+    jeito: segura (cabo, copo, espada), copo (coisa redonda), pinca (lapis, chave, flor). no: o ponto do objeto que fica na mao, nas medidas dele.
+    giro: graus a mais. Sem ele, um objeto comprido em z ja' fica certo: o cabo atravessa a palma com o lado de cima para o polegar, e o lapis fica com a ponta (lado de baixo) para escrever. Antes, leve a mao ate' ele com alcancar()."""
+    i = _lado(mao)
+    if not pessoa.maos_:
+        raise ValueError('este corpo nao tem dedos: use outro para segurar coisas')
+    m = pessoa.maos_[i]
+    if de > 0:
+        m.poses = sorted([x for x in m.poses if not de - .3 <= x[0] <= de + .01] + [(max(0., de - .3), 'aberta'), (de, jeito)])
+    else:
+        m.poses = [(0, jeito)] + [x for x in m.poses if x[0] > 0]
+    if de > 0:
+        _abre(o, de, (pessoa, i))
+    return _evento(o, t=de, tipo='mao', pessoa=pessoa, lado=i, jeito=jeito, no=no, giro=giro, raio=raio, tempo=tempo, linha=sys._getframe(1).f_lineno)
+
+
+def _abre(o, t, menos=None):
+    for e in _coisa(o).ev:
+        if e['tipo'] == 'mao' and (e['pessoa'], e['lado']) != menos and e['t'] < t and not [x for x in _coisa(o).ev if e['t'] < x['t'] < t]:
+            m = e['pessoa'].maos_[e['lado']]
+            m.poses = sorted([*m.poses, (t, 'aberta'), (t + .45, 'relaxada')])
+
+
+def pousar(o, em, pos, giro=(0, 0, 0), tempo=.2):
+    """Coloca o objeto em um lugar, com calma: a mao que segurava se abre."""
+    _abre(o, em)
+    return _evento(o, t=em, tipo='lugar', pos=pos, giro=giro, tempo=tempo)
+
+
+def soltar(o, em, impulso=(0, 0, 0), gira=(0, 0, 0), piso=0., altura=.03, quica=.38, atrito=3.5, meio=.2, eixo=(0, 1, 0)):
+    """Larga: cai com peso, quica, escorrega e para. Sai com a velocidade que a mao tinha, mais `impulso` (m/s). altura: do chao ao meio do objeto, deitado.
+    eixo e meio: a direcao mais comprida dele e a metade do comprimento; ele termina deitado nela. meio=0 mantem de pe'."""
+    _abre(o, em)
+    return _evento(o, t=em, tipo='solta', impulso=impulso, gira=gira, piso=piso, altura=altura, quica=quica, atrito=atrito, meio=meio, eixo=eixo, tempo=0)
+
+
+def ponta_da_mao(pessoa, mao='d'):
+    """O ponto onde a mao segura, para outra mao ir buscar: q.alcancar('e', [(1, ponta_da_mao(p, 'd'))])."""
+    m = pessoa.maos_[_lado(mao)]
+    return lambda: _mundo(m.g) @ m.pega('segura', .03)
+
+
+def em(o, pos=(0, 0, 0)):
+    """Um ponto do objeto, para a mao ou os olhos irem ate' ele: p.alcancar('d', [(1, em(lapis, (0, 0, .1)))]). Solte o alvo quando a propria mao ja' estiver segurando."""
+    return lambda: _mundo(o) @ Vector(pos)
+
+
+def rastro(de_onde, de, ate, cor='#FFE08A', raio=.016, some=None):
+    """O risco que uma ponta deixa no ar entre `de` e `ate`: rastro(em(lapis, (0, 0, -.25)), 1, 2.4). `some`: segundo em que ele se apaga."""
+    lados, aneis = 7, max(4, math.ceil((ate - de) * fps) + 2)
+    f = [(i * lados + k, i * lados + (k + 1) % lados, (i + 1) * lados + (k + 1) % lados, (i + 1) * lados + k) for i in range(aneis - 1) for k in range(lados)]
+    o, pontos = malha([(0, 0, -50)] * (aneis * lados), f, cor, 'luz', traco=False), []
+    r = {'t': -1.}
+
+    def quadro(t):
+        if t <= 0:
+            pontos.clear()
+            r['t'] = -1.
+        if de <= t <= ate and t > r['t']:
+            pontos.append(np.array(_alvo(de_onde)))
+            r['t'] = t
+        o.hide_render = len(pontos) < 2 or (some is not None and t >= some)
+        if o.hide_render:
+            return
+        p = np.array(pontos[:aneis])
+        p = np.concatenate([p, np.repeat(p[-1:], aneis - len(p), 0)])
+        d = np.gradient(p, axis=0)
+        d /= np.maximum(np.linalg.norm(d, axis=1), 1e-6)[:, None]
+        a = np.cross(d, (.3, .9, .31))
+        a /= np.maximum(np.linalg.norm(a, axis=1), 1e-6)[:, None]
+        b = np.cross(d, a)
+        g = raio * np.clip(np.arange(aneis) / 3 + .25, 0, 1) * (1 if some is None else min(1., max(0., (some - t) / .25)))
+        k = np.linspace(0, math.tau, lados, endpoint=False)
+        v = p[:, None] + (a[:, None] * np.cos(k)[None, :, None] + b[:, None] * np.sin(k)[None, :, None]) * g[:, None, None]
+        o.data.vertices.foreach_set('co', v.astype(np.float32).ravel())
+        o.data.update()
+    _depois.append(quadro)
+    return o
+
+
+class Pano:
+    """Tecido de verdade: preso por uma beirada, cai, dobra, balanca com o movimento e nao atravessa o corpo."""
+
+    def __init__(self, pai, beira, comprimento, cor='#28B5A8', corpo=(), alarga=1.25, linhas=12, grossura=.014, vento=(0, 0, 0), peso=1., rigido=.9, fora=(0, .12, 0)):
+        self.pai, self.corpo, self.vento, self.peso = pai, corpo, vento, peso
+        self.topo = np.array([tuple(p) for p in beira], float)
+        n, m = len(self.topo), linhas + 1
+        self.n, self.m, self.g, self.t, self.rig = n, m, grossura, None, rigido
+        centro = self.topo.mean(0)
+        k = np.linspace(0, 1, m)[:, None, None]
+        self.ini = (centro + (self.topo - centro) * (1 + (alarga - 1) * k) * np.array([1, 1, 1])) + np.array([0, 0, -comprimento]) * k + np.array(fora) * k
+        d = self.ini
+        self.lh, self.lv = np.linalg.norm(d[:, 1:] - d[:, :-1], axis=2), np.linalg.norm(d[1:] - d[:-1], axis=2)
+        self.ld, self.le = np.linalg.norm(d[1:, 1:] - d[:-1, :-1], axis=2), np.linalg.norm(d[1:, :-1] - d[:-1, 1:], axis=2)
+        self.l2 = np.linalg.norm(d[2:] - d[:-2], axis=2)
+        f = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i) for j in range(m - 1) for i in range(n - 1)]
+        N = n * m
+        borda = [i for i in range(n)] + [j * n + n - 1 for j in range(1, m)] + [(m - 1) * n + i for i in range(n - 2, -1, -1)] + [j * n for j in range(m - 2, 0, -1)]
+        faces = f + [tuple(N + k for k in reversed(q)) for q in f] + [(a, N + a, N + b, b) for a, b in zip(borda, borda[1:] + borda[:1])]
+        self.o = malha([(0, 0, 0)] * (2 * N), faces, cor, None, None)
+        _depois.append(self.quadro)
+
+    def _liga(self, a, b, l, fa, fb, k):
+        d = b - a
+        c = np.linalg.norm(d, axis=-1)
+        d *= (k * (c - l) / np.maximum(c, 1e-6))[..., None]
+        s = np.maximum(fa + fb, 1e-6)[..., None]
+        a += d * fa[..., None] / s
+        b -= d * fb[..., None] / s
+
+    def quadro(self, t):
+        M = np.array(_mundo(self.pai))
+        mundo = lambda p: p @ M[:3, :3].T + M[:3, 3]  # noqa: E731
+        topo = mundo(self.topo)
+        novo = self.t is None or t <= 0
+        if novo or np.abs(topo - self.p[0]).max() > .8:  # Comeco, ou a pessoa mudou de lugar de uma vez: o pano vai junto.
+            self.p = mundo(self.ini)
+            self.a, self.t = self.p.copy(), t
+            for k in range(50):
+                self._passo(1 / 60, topo, topo, 1., t, .9)
+            self.a = self.p.copy()
+        d = t - self.t
+        if d > 0:
+            n, antes = max(1, math.ceil(d * 150)), self.p[0].copy()
+            for k in range(n):
+                self._passo(d / n, antes, topo, (k + 1) / n, t, .985)
+            self.t = t
+        self._desenha()
+
+    def _passo(self, h, antes, topo, k, t, guarda):
+        p = self.p
+        v = (p - self.a) * guarda
+        self.a = p.copy()
+        ar = np.array(self.vento if not callable(self.vento) else self.vento(t), float)
+        sopro = 1 + .5 * np.sin(t * 5.1 + np.arange(self.n)[None, :, None] * .7 + np.arange(self.m)[:, None, None] * .5)
+        p += v + (np.array([0, 0, -9.8 * self.peso]) + ar * sopro) * h * h
+        p[0] = antes + (topo - antes) * k
+        livre = np.ones((self.m, self.n))
+        livre[0] = 0
+        for _ in range(7):
+            for c in (0, 1):
+                self._liga(p[c:self.m - 1:2], p[c + 1:self.m:2], self.lv[c::2], livre[c:self.m - 1:2], livre[c + 1:self.m:2], 1.)
+                self._liga(p[:, c:self.n - 1:2], p[:, c + 1:self.n:2], self.lh[:, c::2], livre[:, c:self.n - 1:2], livre[:, c + 1:self.n:2], self.rig)
+                self._liga(p[c:self.m - 1:2, :-1], p[c + 1:self.m:2, 1:], self.ld[c::2], livre[c:self.m - 1:2, :-1], livre[c + 1:self.m:2, 1:], .35)
+                self._liga(p[c:self.m - 1:2, 1:], p[c + 1:self.m:2, :-1], self.le[c::2], livre[c:self.m - 1:2, 1:], livre[c + 1:self.m:2, :-1], .35)
+            for c in range(4):  # Um pouco de goma: dobra em curva, nao em quina.
+                self._liga(p[c:self.m - 2:4], p[c + 2:self.m:4], self.l2[c::4], livre[c:self.m - 2:4], livre[c + 2:self.m:4], .25)
+            for no, centro, raio in self.corpo:
+                B = np.array(_mundo(no) @ Matrix.LocRotScale(Vector(centro), None, Vector(raio)))
+                I = np.linalg.inv(B)
+                q = p[1:] @ I[:3, :3].T + I[:3, 3]
+                c = np.linalg.norm(q, axis=2)
+                dentro = c < 1
+                if dentro.any():
+                    q[dentro] /= np.maximum(c[dentro], .05)[:, None]
+                    p[1:][dentro] = q[dentro] @ B[:3, :3].T + B[:3, 3]
+            p[1:, :, 2] = np.maximum(p[1:, :, 2], .02)
+
+    def _desenha(self):
+        p = self.p
+        n = np.cross(np.gradient(p, axis=1), np.gradient(p, axis=0))
+        n /= np.maximum(np.linalg.norm(n, axis=2), 1e-6)[..., None]
+        v = np.concatenate([(p + n * self.g / 2).reshape(-1, 3), (p - n * self.g / 2).reshape(-1, 3)])
+        self.o.data.vertices.foreach_set('co', v.astype(np.float32).ravel())
+        self.o.data.update()
+
+
+def capa(p, cor='#28B5A8', comprimento=.85, largura=.24, vento=(0, 0, 0), alarga=1.9):
+    """Uma capa presa nos ombros, que cai nas costas e balanca quando a pessoa anda ou vira."""
+    t = .62 * p.lz
+    beira = [(math.sin(a) * largura, .05 + math.cos(a) * .2, t * .9) for a in [-1.35 + 2.7 * i / 12 for i in range(13)]]
+    return Pano(p.tronco, beira, comprimento, cor, [(p.tronco, (0, 0, t * .45), (.3, .25, t * .68)), (p.quadril, (0, 0, -.12), (.28, .25, .3)), (p.cabeca, (0, 0, .42), tuple(r * 1.16 for r in p.rx))], alarga, 14, vento=vento, fora=(0, .16, 0))
 
 
 # ===== mundo =====
@@ -1220,7 +1702,7 @@ def mechas(pai, cor='#3A2418', jeito='curto', raio=(.46, .44, .45), centro=(0, 0
     r, base = random.Random(semente), _rgb(cor)
     claro = _rgb(claro) if claro else misturar(cor, '#ffffff', .28)
     pts, faces, tons = [], [], []
-    J = {'curto': (.36, .02, -.62, .05), 'bagunçado': (.3, -.1, -.6, .16), 'preso': (.62, .12, -.35, .02), 'liso': (.42, -.95, -1.15, .04), 'tigela': (.3, -.28, -.55, .03)}
+    J = {'curto': (.36, .02, -.92, .05), 'bagunçado': (.3, -.1, -.92, .16), 'preso': (.62, .12, -.35, .02), 'liso': (.42, -.95, -1.15, .04), 'tigela': (.3, -.28, -.55, .03)}
     frente, lado, atras, solta = J[jeito]
 
     def linha(a):  # ate' onde o cabelo desce em cada direcao; a = 0 e' a testa
@@ -1272,7 +1754,7 @@ class RostoAnime(Rosto):
         self.semente, self.o, self.alto, self.d, self.z0, self.zb = random.Random(len(bpy.data.objects)).uniform(0, 9), olho, alto, distancia * raio[0], altura * raio[2], boca * raio[2]
         self.iris, self.pupila, self.pele_ = np.array(_rgb(iris)), np.array(_rgb(pupila)), _rgb(pele)
         # olho: uma grade polar para o branco e outra para a iris
-        self.an, self.va = 30, 72
+        self.an, self.va = 64, 168  # A cor vai em cada ponto da malha: com poucos, o brilho do olho sai em degraus.
         rr, aa = np.meshgrid(np.linspace(0, 1, self.an) ** .8, np.linspace(0, math.tau, self.va, endpoint=False), indexing='ij')
         self.rr, self.aa = rr.ravel(), aa.ravel()
         f = [(i * self.va + k, i * self.va + (k + 1) % self.va, (i + 1) * self.va + (k + 1) % self.va, (i + 1) * self.va + k) for i in range(self.an - 1) for k in range(self.va)]
@@ -1362,6 +1844,7 @@ class RostoAnime(Rosto):
         if pisca < .2 and aberto > .2:
             aberto *= .03 + .97 * abs(pisca - .1) / .1
         alvo = ([(0., 0.) if v is None else v for q, v in self.olhares if q <= t] or [(0., 0.)])[-1]
+        alvo = getattr(self, 'mira', None) or alvo
         if self.brilhos:
             b = entre(self.brilhos[0], t)
             if abs(b - self.k) > .004:
@@ -1459,9 +1942,14 @@ def camera(pos=(0, -7, 1.7), alvo=(0, 0, 1.4), lente=45, foco=None, abertura=0.)
 
 
 def corte(t, pos, alvo=(0, 0, 1.4), lente=45, foco=None, abertura=0., ate_pos=None, ate_alvo=None, ate_lente=None, fim=None, jeito='suave'):
-    """Troca de plano no segundo t. ate_pos, ate_alvo e ate_lente fazem a camera andar durante o plano, ate' `fim`."""
+    """Troca de plano no segundo t. alvo: um ponto, um objeto ou em(objeto, ponto), que a camera acompanha. ate_pos, ate_alvo e ate_lente fazem a camera andar durante o plano, ate' `fim`."""
     _planos.append({'t': t, 'pos': pos, 'alvo': alvo, 'lente': lente, 'foco': foco, 'abertura': abertura, 'ate_pos': ate_pos or pos, 'ate_alvo': ate_alvo or alvo, 'ate_lente': ate_lente or lente, 'fim': fim, 'jeito': jeito})
     _planos.sort(key=lambda p: p['t'])
+
+
+def tremor(t, forca=.08):
+    """A camera sacode: queda de algo pesado, porta batendo."""
+    _tremores.append((t, forca))
 
 
 def balanco(forca=.03):
@@ -1475,7 +1963,11 @@ def _camera(t):
     p, fim = _planos[i], _planos[i + 1]['t'] if i + 1 < len(_planos) else dur
     k = _curva((t - p['t']) / max(.05, (p['fim'] or fim) - p['t']), p['jeito'])
     pos = Vector(p['pos']).lerp(Vector(p['ate_pos']), k)
-    alvo = Vector(p['alvo']).lerp(Vector(p['ate_alvo']), k)
+    alvo = _alvo(p['alvo']).lerp(_alvo(p['ate_alvo']), k)
+    for em_, forca in _tremores:
+        q = (t - em_) / .55
+        if 0 <= q < 1:
+            pos += Vector((math.sin(t * 71), math.sin(t * 53 + 2) * .3, math.sin(t * 83 + 1))) * forca * (1 - q) ** 2
     if _balanco:
         alvo += Vector((math.sin(t * 2.3) + math.sin(t * 5.1) * .4, 0, math.sin(t * 2.9 + 1) + math.sin(t * 6.3) * .3)) * _balanco
     c = bpy.context.scene.camera
@@ -1484,7 +1976,7 @@ def _camera(t):
     c.data.dof.use_dof = p['abertura'] > 0
     if p['abertura'] > 0:
         c.data.dof.aperture_fstop = p['abertura'] / 6
-        c.data.dof.focus_distance = (Vector(p['foco'] or alvo) - pos).length
+        c.data.dof.focus_distance = (_alvo(p['foco'] or alvo) - pos).length
 
 
 # ===== quadros =====
@@ -1502,9 +1994,18 @@ def _abrir(j):
     c.data.sensor_height = 36
     r = s.render
     r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage = 'CYCLES', W, H, 100
-    r.image_settings.file_format, r.image_settings.quality, r.use_persistent_data = 'JPEG', 96, True
+    r.image_settings.file_format, r.image_settings.quality, r.use_persistent_data = 'JPEG', 98, True
     y = s.cycles
     y.device, y.samples, y.use_denoising, y.use_adaptive_sampling, y.adaptive_threshold = 'CPU', j['amostras'], True, True, .06
+    if j.get('placa'):  # No PC do dono, quem desenha e' a placa de video.
+        p = bpy.context.preferences.addons['cycles'].preferences
+        p.compute_device_type = j['placa']
+        p.refresh_devices()
+        for d in p.devices:
+            d.use = d.type == j['placa']
+        if not p.has_active_device():
+            raise RuntimeError('A placa de video nao respondeu.')
+        y.device = 'GPU'
     y.denoising_quality, y.denoising_prefilter = 'FAST', 'FAST'
     y.max_bounces, y.diffuse_bounces, y.glossy_bounces, y.transmission_bounces, y.transparent_max_bounces, y.caustics_reflective, y.caustics_refractive = 6, 2, 2, 5, 12, False, False
     y.use_light_tree = False
@@ -1513,9 +2014,15 @@ def _abrir(j):
     return s
 
 
-def _tudo(t):
+def _mexer(t):
     for f in _a_cada:
         f(t)
+    for f in _depois:
+        f(t)
+
+
+def _tudo(t):
+    _mexer(t)
     _camera(t)
 
 
@@ -1524,6 +2031,13 @@ def _rodar(caminho):
     s = _abrir(j)
     g = {k: v for k, v in globals().items() if not k.startswith('_')}
     ambiente = {**g, '__name__': 'cena', 'bpy': bpy, 'math': math, 'random': random, 'Vector': Vector}
+    if j.get('vigiar'):  # No PC do dono, a cena so' alcanca o que serve para desenhar.
+        import seguro
+        for nome, codigo in (('mundo', j['mundo']), ('cena', j['codigo'])):
+            if erros := seguro.conferir(codigo, nome):
+                raise ValueError('; '.join(erros[:8]))
+        ambiente = {k: v for k, v in ambiente.items() if k not in ('sys', 'json', 'time', 'Path')}
+        ambiente.update(seguro.BIBLIOTECAS, __builtins__=seguro.basicos())
     for nome, codigo in (('mundo', j['mundo']), ('cena', j['codigo'])):
         exec(compile(codigo, nome, 'exec'), ambiente)  # noqa: S102 - o codigo e' da propria receita
     if not _planos:
@@ -1532,7 +2046,8 @@ def _rodar(caminho):
         luz_anime() if _visual == 'anime' else luz('estudio')
     if _visual == 'anime':  # Luz direta e mais nada: poucas amostras, sem ruido para limpar.
         y = s.cycles
-        y.use_denoising, y.use_adaptive_sampling, y.samples = False, False, max(4, round(j['amostras'] * .5))
+        # O serrilhado vem de poucas amostras por ponto: a borda precisa de muitas, o meio de uma cor lisa, de quase nenhuma.
+        y.use_denoising, y.use_adaptive_sampling, y.adaptive_threshold, y.adaptive_min_samples, y.samples = False, True, .015, 4, max(12, j['amostras'] * 3)
         y.use_fast_gi, y.max_bounces, y.diffuse_bounces, y.glossy_bounces, y.transparent_max_bounces = False, 0, 0, 0, 24
     s.view_settings.view_transform = 'AgX' if _visual == 'realista' else 'Standard'
     saida = Path(j['saida'])
@@ -1542,8 +2057,7 @@ def _rodar(caminho):
     feito, inicio = -1, time.time()
     for n in j['quadros']:
         for k in range(feito + 1, n):
-            for f in _a_cada:
-                f(k / fps)
+            _mexer(k / fps)
         _tudo(n / fps)
         feito = n
         a = saida / f'{n:05}.jpg'

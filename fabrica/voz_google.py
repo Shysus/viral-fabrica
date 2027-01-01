@@ -52,11 +52,20 @@ def reserva():
     return json.loads(a.read_text()) if a.exists() else None
 
 
+def _tom(fala, voz, idioma, vel, tom):
+    """A mesma voz mais aguda ou mais grave, sem mudar a pressa: cada personagem soa diferente, mesmo com poucas vozes."""
+    if abs(tom - 1) < .01:
+        return falar(fala, voz, idioma, vel)
+    audio, tempos = falar(fala, voz, idioma, round(vel / tom, 3))
+    n = round(len(audio) / tom)
+    return np.interp(np.arange(n) * tom, np.arange(len(audio)), audio).astype(np.float32), [{**p, 'de': round(p['de'] / tom, 3), 'ate': round(p['ate'] / tom, 3)} for p in tempos]
+
+
 def da_cena(r, c):
     """(audio em 24 kHz, palavras com tempo) da fala de uma cena, seja qual for a voz."""
     fala, voz, direcao, vel = _pedido(r, c)
     if not do_google(voz):
-        return falar(fala, voz, r['idioma'], vel)
+        return _tom(fala, voz, r['idioma'], vel, float(c.get('tom', 1)))
     a = _arquivo((fala, voz, direcao, vel), r['idioma'])
     if a.exists() and not reserva():
         return np.load(a), json.loads(a.with_suffix('.json').read_text())

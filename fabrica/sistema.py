@@ -26,6 +26,7 @@ FRASES = {
     'pesquisas_esgotadas': 'As 4 pesquisas deste trabalho acabaram. Decida com o que ja tem.',
     'permissao_incompleta': 'O canal foi conectado sem esta permissao. O dono precisa clicar em Conectar de novo.',
     'canal_desconectado': 'O Google encerrou o acesso ao canal. O dono precisa conectar de novo.',
+    'cena_indisponivel': 'a cena nao esta mais no sistema',
     'migracao_pendente': 'O banco do Viral Engine esta desatualizado. O dono precisa executar as migracoes.',
 }
 
@@ -55,7 +56,7 @@ def pedir(metodo, caminho, corpo=None, bruto=None, cabecalhos=None, tentativas=4
                 d = json.loads(texto)
             except ValueError:
                 d = {}
-            if e.code >= 500 and not d.get('erro', '').startswith(('pixabay', 'arquivo_', 'migracao')) and n + 1 < tentativas:
+            if e.code >= 500 and not d.get('erro', '').startswith(('pixabay', 'arquivo_', 'cena_', 'migracao')) and n + 1 < tentativas:
                 time.sleep(3 * 2 ** n)
                 continue
             codigo = d.get('erro') or f'HTTP {e.code}'
