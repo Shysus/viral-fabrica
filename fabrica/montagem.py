@@ -3,14 +3,14 @@ import hashlib
 import json
 import os
 import subprocess
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from multiprocessing import get_context
 
 import cv2
 import numpy as np
 
 from . import animacao, voz_google
-from .base import Erro, QUADROS, TAMANHOS, TAXA, TRABALHO, ffmpeg
+from .base import AJUDANTES, Erro, NO_PC, QUADROS, TAMANHOS, TAXA, TRABALHO, ffmpeg
 from .cenas import Cena, enquadrar
 from .desenho import suave
 from .trilha import efeito, musica
@@ -20,9 +20,9 @@ ANTES = .12
 
 def tempos(r, avisar=None, narrar=False):
     """Quanto dura cada cena: a fala manda. Guarda a hora de cada palavra no video inteiro."""
-    if narrar:  # So' na montagem final: a previa usa a voz da fabrica e nao gasta a cota do Google.
+    if narrar:  # So' na montagem final: o rascunho usa a voz da fabrica e nao gasta a cota do Google.
         voz_google.preparar(r)
-    linha, t, taxa = [], 0., animacao.taxa(r)
+    linha, t, taxa = [], 0., QUADROS
     for i, c in enumerate(r['cenas']):
         palavras, falado, extra = [], 0., {}
         if c['fala']:
@@ -83,13 +83,21 @@ def _transicao(nome, antes, q, p):
     return q
 
 
+_contador = None
+
+
+def _ajudante(contador):
+    global _contador
+    _contador = contador
+
+
 def _render(tarefa):
     r, linha, i, saida = tarefa
     cv2.setNumThreads(1)
     import imageio_ffmpeg
     (W, H), taxa = TAMANHOS[r['formato']], linha[i].get('taxa', QUADROS)
-    # Contorno fino e cor chapada mostram qualquer aperto do arquivo: a animacao 3D sai com folga.
-    jeito = ('fast', '17') if r['cenas'][i]['visual']['tipo'] == 'cena3d' else ('veryfast', '22')
+    # Contorno fino e cor chapada mostram qualquer aperto do arquivo: a animacao sai com mais folga.
+    jeito = ('medium', '16' if r['cenas'][i]['visual']['tipo'] in ('cena3d', 'cena2d') else '18') if NO_PC else ('veryfast', '22')
     try:
         cena, dar = _abrir_cena(r, linha, i), _acabamento(r)
         nome, antes = r['cenas'][i].get('transicao', 'corte'), None
@@ -104,7 +112,18 @@ def _render(tarefa):
             q = cena.quadro(n / taxa)
             if nome != 'corte' and (antes is not None or nome == 'clarao') and n / taxa < passo:
                 q = _transicao(nome, antes, q, n / taxa / passo)
-            p.stdin.write(dar(q, inicio + n).tobytes())
+            q = dar(q, inicio + n)
+            p.stdin.write(q.tobytes())
+            if _contador is not None:
+                with _contador.get_lock():
+                    _contador.value += 1
+                if n % 20 == 0:  # Para mostrar o video nascendo na tela do programa.
+                    vivo = saida.parent / f'vivo-{os.getpid()}.parte'
+                    vivo.write_bytes(cv2.imencode('.jpg', cv2.resize(q, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 86])[1].tobytes())
+                    try:
+                        os.replace(vivo, saida.parent / 'vivo.jpg')
+                    except OSError:  # O programa esta' lendo o anterior.
+                        pass
         p.stdin.close()
         erro = p.stderr.read().decode(errors='replace')
         if p.wait():
@@ -122,7 +141,7 @@ def _marca(r, linha, i):
     c = [r['cenas'][i], linha[i]]
     if i and r['cenas'][i].get('transicao', 'corte') != 'corte':
         c += [r['cenas'][i - 1], linha[i - 1]]
-    return hashlib.sha256(json.dumps([c, r['estilo'], r['formato'], i, 4, r.get('mundo2d') if r['cenas'][i]['visual']['tipo'] == 'cena2d' else '', r.get('animacao')], sort_keys=True).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([c, r['estilo'], r['formato'], i, 5, r.get('mundo2d') if r['cenas'][i]['visual']['tipo'] == 'cena2d' else '', r.get('animacao')], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _dobrar(a):
@@ -171,34 +190,71 @@ def sonorizar(r, linha, saida, semente):
         (pasta / nome).unlink()
 
 
-def montar(r, avisar=print, semente='', prazo=None):
-    pasta = TRABALHO / 'saida'
-    prontas = TRABALHO / 'cenas'
+def montar(r, andar=lambda texto, feito, total: None, semente='', conferir=lambda total: None):
+    """Faz o video inteiro. `andar(texto, feito, total)` conta os quadros; `conferir(duracao)` diz, antes de desenhar, se vale a pena comecar."""
+    pasta, prontas = TRABALHO / 'saida', TRABALHO / 'cenas'
     for p in (pasta, prontas):
         p.mkdir(parents=True, exist_ok=True)
-    linha = tempos(r)
-    total = linha[-1]['inicio'] + linha[-1]['dur']
-    avisar(f'Narracao pronta: {total / 60:.1f} min em {len(linha)} cenas.')
-    r = animacao.preparar(r, linha, avisar, prazo)
+    andar('Gravando a narração', 0, 1)
+    linha = tempos(r, lambda i, n: andar('Gravando a narração', i, n), narrar=True)
+    duracao = linha[-1]['inicio'] + linha[-1]['dur']
+    conferir(duracao)
+    r, planos = animacao.planejar(r, linha)
+    planos = {p[0]: p for p in planos}
     arquivos = [prontas / f'{i:03}-{_marca(r, linha, i)}.mp4' for i in range(len(linha))]
-    tarefas = [(r, linha, i, a) for i, a in enumerate(arquivos) if not a.exists()]
-    if len(tarefas) < len(linha):
-        avisar(f'{len(linha) - len(tarefas)} cenas ja estavam prontas.')
-    # As mais longas primeiro: os processadores terminam juntos.
-    ordem, erros, feitas = sorted(tarefas, key=lambda t: -linha[t[2]]['quadros']), [], 0
-    with ProcessPoolExecutor(max_workers=max(1, os.cpu_count() or 1), mp_context=get_context('spawn')) as ex:
-        for i, erro in ex.map(_render, ordem):
-            feitas += 1
-            if erro:
-                erros.append((i, erro))
-            if feitas % max(1, len(tarefas) // 5) == 0:
-                avisar(f'Imagem: {feitas} de {len(tarefas)} cenas.')
+    falta = [i for i, a in enumerate(arquivos) if not a.exists()]
+    usa = lambda i: [k for k in (i - 1, i) if k in planos and (k == i or r['cenas'][i].get('transicao', 'corte') != 'corte')]  # noqa: E731
+    # De uma cena ja' montada, a transicao so' precisa do ultimo quadro.
+    sobrou = lambda k: k not in falta and (planos[k][4] / f'{planos[k][2] - 1:05}.jpg').exists()  # noqa: E731
+    desenhar = sorted({k for i in falta for k in usa(i) if not sobrou(k)})
+    # Cada quadro 3D conta mais: e' ele que leva quase todo o tempo.
+    peso = 20
+    total = sum(linha[i]['quadros'] for i in falta) + peso * sum(planos[k][2] for k in desenhar)
+    contador, feito3d, erros, abertas = get_context('spawn').Value('i', 0), 0, [], {}
+    andar('Montando as cenas', 0, total)
+    with ProcessPoolExecutor(max_workers=max(1, min(AJUDANTES, len(falta) or 1)), mp_context=get_context('spawn'), initializer=_ajudante, initargs=(contador,)) as ex:
+        def soltar(quais):
+            for i in quais:
+                abertas[ex.submit(_render, (r, linha, i, arquivos[i]))] = i
+
+        def colher(feitas):
+            for f in feitas:
+                i = abertas.pop(f)
+                _, erro = f.result()
+                if erro:
+                    erros.append((i, erro))
+                elif i in planos:
+                    animacao.esvaziar(planos[i][4])
+        try:
+            # As cenas sem 3D ocupam o processador enquanto a placa desenha as outras.
+            precisa = {i: max((k for k in usa(i) if k in desenhar), default=-1) for i in falta}
+            soltar(sorted((i for i in falta if precisa[i] < 0), key=lambda i: -linha[i]['quadros']))
+            for n, k in enumerate(desenhar, 1):
+                base, texto = feito3d, f'Desenhando a cena {k + 1}, {n} de {len(desenhar)}'
+                sinal = lambda x, k=k: andar(texto, contador.value + peso * (base + x), total)  # noqa: E731, B023
+                animacao.ao_andar = sinal
+                sinal(0)
+                animacao.desenhar(planos[k])
+                feito3d += planos[k][2]
+                soltar([i for i in falta if precisa[i] == k])
+                colher([f for f in abertas if f.done()])
+                if erros:
+                    break
+            while abertas:
+                feitas, _ = wait(abertas, timeout=1, return_when=FIRST_COMPLETED)
+                colher(feitas)
+                andar('Montando as cenas', contador.value + peso * feito3d, total)
+        except BaseException:
+            ex.shutdown(wait=False, cancel_futures=True)
+            raise
     if erros:
         raise Erro('Algumas cenas falharam:\n- ' + '\n- '.join(e for _, e in sorted(erros)))
+    andar('Mixando o som', total, total)
     sonorizar(r, linha, pasta / 'som.m4a', semente)
-    (pasta / 'lista.txt').write_text(''.join(f"file '{a}'\n" for a in arquivos))
-    ffmpeg('-f', 'concat', '-safe', 0, '-i', pasta / 'lista.txt', '-i', pasta / 'som.m4a', '-map', '0:v', '-map', '1:a', '-c', 'copy', '-movflags', '+faststart', '-t', f'{total:.3f}', pasta / 'video.mp4')
-    for a in [*(x for x in prontas.iterdir() if x not in arquivos), pasta / 'lista.txt', pasta / 'som.m4a']:
+    andar('Juntando o vídeo', total, total)
+    (pasta / 'lista.txt').write_text(''.join(f"file '{a.as_posix()}'\n" for a in arquivos))
+    ffmpeg('-f', 'concat', '-safe', 0, '-i', pasta / 'lista.txt', '-i', pasta / 'som.m4a', '-map', '0:v', '-map', '1:a', '-c', 'copy', '-movflags', '+faststart', '-t', f'{duracao:.3f}', pasta / 'video.mp4')
+    for a in (pasta / 'lista.txt', pasta / 'som.m4a'):
         a.unlink()
     (pasta / 'linha.json').write_text(json.dumps(linha, ensure_ascii=False))
     return pasta / 'video.mp4', linha
@@ -206,7 +262,7 @@ def montar(r, avisar=print, semente='', prazo=None):
 
 def previa(r, cenas=None):
     """Uma folha com dois momentos de cada cena, para olhar antes de montar o video inteiro."""
-    linha, dar, miudos, momentos = tempos(r, narrar=True), _acabamento(r), [], (.12, .45, .78, .97)
+    linha, dar, miudos, momentos = tempos(r), _acabamento(r), [], (.12, .45, .78, .97)
     r = animacao.preparar(r, linha, so=None if cenas is None else set(cenas), momentos=momentos)
     W, H = TAMANHOS[r['formato']]
     w = 480 if W > H else 270

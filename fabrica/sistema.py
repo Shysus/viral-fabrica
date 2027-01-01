@@ -9,6 +9,8 @@ import urllib.request
 from .base import Erro, RAIZ, TRABALHO
 
 PEDACO = 8 * 1024 * 1024
+#: Sai do ambiente na hora: nenhum processo que desenha as cenas chega a ve^-la.
+_CHAVE = os.environ.pop('FABRICA_CHAVE', None)
 FRASES = {
     'chave_recusada': 'O Viral Engine nao reconheceu a chave da fabrica. O dono precisa gerar outra em Ajustes e atualizar o segredo do ambiente.',
     'trabalho_encerrado': 'Este trabalho ja terminou, foi cancelado ou passou do prazo. Pare aqui.',
@@ -26,7 +28,6 @@ FRASES = {
     'pesquisas_esgotadas': 'As 4 pesquisas deste trabalho acabaram. Decida com o que ja tem.',
     'permissao_incompleta': 'O canal foi conectado sem esta permissao. O dono precisa clicar em Conectar de novo.',
     'canal_desconectado': 'O Google encerrou o acesso ao canal. O dono precisa conectar de novo.',
-    'cena_indisponivel': 'a cena nao esta mais no sistema',
     'migracao_pendente': 'O banco do Viral Engine esta desatualizado. O dono precisa executar as migracoes.',
 }
 
@@ -41,8 +42,8 @@ def pedir(metodo, caminho, corpo=None, bruto=None, cabecalhos=None, tentativas=4
     dados, cab = bruto, {'user-agent': 'viral-engine-fabrica/1.1', **(cabecalhos or {})}
     if corpo is not None:
         dados, cab['content-type'] = json.dumps(corpo).encode(), 'application/json'
-    if os.environ.get('FABRICA_CHAVE'):
-        cab['authorization'] = f'Bearer {os.environ["FABRICA_CHAVE"]}'
+    if _CHAVE:
+        cab['authorization'] = f'Bearer {_CHAVE}'
     if dados is None and metodo != 'GET':
         dados = b''
     for n in range(tentativas):
@@ -56,7 +57,7 @@ def pedir(metodo, caminho, corpo=None, bruto=None, cabecalhos=None, tentativas=4
                 d = json.loads(texto)
             except ValueError:
                 d = {}
-            if e.code >= 500 and not d.get('erro', '').startswith(('pixabay', 'arquivo_', 'cena_', 'migracao')) and n + 1 < tentativas:
+            if e.code >= 500 and not d.get('erro', '').startswith(('pixabay', 'arquivo_', 'migracao')) and n + 1 < tentativas:
                 time.sleep(3 * 2 ** n)
                 continue
             codigo = d.get('erro') or f'HTTP {e.code}'

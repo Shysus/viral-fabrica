@@ -26,7 +26,7 @@ def _ruim(nome):
     return nome.startswith('__') or nome in NEGADOS
 
 
-def conferir(codigo, onde='cena'):
+def conferir(codigo, onde='cena', tambem=()):
     """Devolve a lista do que a cena nao pode usar. Vazia quando esta' tudo certo."""
     erros, dentro = [], {}
     arvore = ast.parse(codigo, onde)
@@ -41,7 +41,7 @@ def conferir(codigo, onde='cena'):
     for n in ast.walk(arvore):
         if isinstance(n, ast.Import):
             for a in n.names:
-                if a.name not in BIBLIOTECAS or (a.asname or '').startswith('__'):
+                if a.name not in (*BIBLIOTECAS, *tambem) or (a.asname or '').startswith('__'):
                     nao(n, f'"import {a.name}" nao funciona no PC; ja existem math, random e Vector')
         elif isinstance(n, ast.ImportFrom):
             if n.level or n.module not in BIBLIOTECAS or any(a.name.startswith('_') or a.name == '*' for a in n.names):
@@ -93,17 +93,17 @@ def _nome(k):
     return k
 
 
-def _importar(nome, _g=None, _l=None, _de=(), nivel=0):
-    if nivel or nome not in BIBLIOTECAS:
-        raise ImportError(f'"{nome}" nao funciona no PC')
-    return BIBLIOTECAS[nome]
-
-
-def basicos():
+def basicos(tambem=None):
     """As funcoes do Python que uma cena usa. O resto nao existe para ela."""
     import builtins
+    todas = {**BIBLIOTECAS, **(tambem or {})}
+
+    def importar(nome, _g=None, _l=None, _de=(), nivel=0):
+        if nivel or nome not in todas:
+            raise ImportError(f'"{nome}" nao funciona no PC')
+        return todas[nome]
     b = {k: getattr(builtins, k) for k in (
         'abs all any bool callable chr classmethod complex dict divmod enumerate filter float format frozenset hash id int isinstance issubclass iter len list map max min next object ord pow print property range repr reversed round set slice sorted staticmethod str sum super tuple zip '
         'True False None Exception ValueError TypeError KeyError IndexError ZeroDivisionError AttributeError RuntimeError StopIteration ArithmeticError __build_class__').split()}
-    return {**b, '__name__': 'cena', '__import__': _importar,
+    return {**b, '__name__': 'cena', '__import__': importar,
             'getattr': lambda o, k, *p: getattr(o, _nome(k), *p), 'setattr': lambda o, k, v: setattr(o, _nome(k), v), 'hasattr': lambda o, k: hasattr(o, _nome(k))}

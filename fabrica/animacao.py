@@ -4,25 +4,23 @@ import json
 import math
 import os
 import subprocess
-import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from . import remoto, sistema
-from .base import Erro, FONTES, QUADROS, RAIZ, TAMANHOS, TRABALHO
+from .base import Erro, FONTES, NO_PC, PLACA, QUADROS, RAIZ, TAMANHOS, TRABALHO
 
 BLENDER = Path(os.environ.get('FABRICA_BLENDER', '/opt/fabrica3d/bin/python'))
-#: parte do tamanho final e amostras de luz por ponto, na nuvem
+#: parte do tamanho final e amostras de luz por ponto, sem placa de video
 QUALIDADES = {'rapida': (.5, 3), 'normal': (.6667, 4), 'alta': (.8334, 10)}
-#: com placa de video, o PC do dono desenha cada ponto do quadro final, em mais quadros
-QUALIDADES_DO_PC, QUADROS_DO_PC = {'rapida': 10, 'normal': 14, 'alta': 20}, 30
-VERSAO = 2
-
-
-class Falta(Exception):
-    """A parte 3D nao coube no tempo deste comando. Rodar de novo continua de onde parou."""
+#: com placa, cada ponto do quadro final e' desenhado de verdade
+QUALIDADES_DA_PLACA = {'rapida': 10, 'normal': 14, 'alta': 20}
+VERSAO = 3
+#: No PC, quem chama o Blender e' o programa: ele cuida do ritmo da placa e mostra cada quadro na tela. Recebe (numero da cena, dados, total, pasta).
+desenhista = None
+#: Quem quer saber quantos quadros da cena atual ja' sairam.
+ao_andar = lambda feitos: None  # noqa: E731
 
 
 def boca(audio, dur, antes=0.):
@@ -38,41 +36,20 @@ def boca(audio, dur, antes=0.):
     return [0.] * round(antes * 30) + [round(float(x), 2) for x in v]
 
 
-def ajustes(r, v, placa=False):
+def ajustes(r, v, placa=PLACA):
     """Quadros por segundo e qualidade, com o que a receita pede."""
-    a, tres, short = {**(r.get('animacao') or {}), **{k: v[k] for k in ('quadros', 'qualidade') if v.get(k)}}, v['tipo'] == 'cena3d', r['formato'] == 'short'
+    a = {**(r.get('animacao') or {}), **{k: v[k] for k in ('quadros', 'qualidade') if v.get(k)}}
     pedidos = int(a.get('quadros') or 0)
-    # Ate' 12 e' escolha de estilo, como na massinha. O resto era economia, e com a placa nao precisa.
-    quadros = (pedidos if 0 < pedidos <= 12 else QUADROS_DO_PC) if placa and tres else min(30, pedidos or ((24 if short else 15) if tres else 15))
-    return quadros, a.get('qualidade') or ('normal' if short or placa else 'rapida')
+    # Ate' 12 e' escolha de estilo, como na massinha. Fora isso, movimento liso.
+    return pedidos if 0 < pedidos <= 12 else QUADROS, a.get('qualidade') or 'normal'
 
 
-def taxa(r):
-    """Quadros por segundo do video pronto. Decidida uma vez por trabalho: se ela mudasse no meio, as cenas prontas seriam perdidas."""
-    if not any(c['visual']['tipo'] == 'cena3d' for c in r['cenas']):
-        return QUADROS
-    guardada = TRABALHO / 'taxa.json'
-    try:
-        quem = sistema.ficha()['id']
-    except Exception:  # noqa: BLE001 - receita feita a' mao, sem trabalho do sistema
-        quem = ''
-    antes = json.loads(guardada.read_text()) if guardada.exists() else {}
-    if quem and antes.get('trabalho') == quem:
-        return antes['taxa']
-    pc = remoto.situacao()
-    t = QUADROS_DO_PC if pc and pc['placa'] else QUADROS
-    if quem:
-        TRABALHO.mkdir(parents=True, exist_ok=True)
-        guardada.write_text(json.dumps({'trabalho': quem, 'taxa': t}))
-    return t
-
-
-def _dados(r, c, l, rascunho, placa=False):
+def _dados(r, c, l, rascunho, placa=PLACA):
     v, (W, H) = c['visual'], TAMANHOS[r['formato']]
     fps, qualidade = ajustes(r, v, placa)
     parte, amostras = (.25 if W > H else .3334, 3) if rascunho else QUALIDADES[qualidade]
-    if placa:
-        parte, amostras = 1., QUALIDADES_DO_PC[qualidade]
+    if placa and not rascunho:
+        parte, amostras = 1., QUALIDADES_DA_PLACA[qualidade]
     e = r['estilo']
     return {'dur': l['dur'], 'fps': fps, 'W': round(W * parte / 2) * 2, 'H': round(H * parte / 2) * 2, 'palavras': l['palavras'], 'cores': {k: e[k] for k in ('fundo', 'texto', 'destaque', 'apoio')},
             'boca': l.get('boca', []), 'amostras': amostras, 'mundo': r.get('mundo3d') or '', 'codigo': v['codigo'], 'fontes': str(FONTES), 'caprichado': qualidade == 'alta' and not rascunho}
@@ -86,94 +63,82 @@ def pasta(d):
 def instalar(avisar=print):
     if (BLENDER.parent.parent / 'pronto').exists():
         return
+    if NO_PC:
+        raise Erro('o programa do PC nao respondeu')
     avisar('Instalando o Blender. So na primeira cena 3D, leva cerca de 1 minuto.')
     p = subprocess.run(['bash', str(RAIZ / 'preparar.sh'), '3d'], capture_output=True, text=True)
     if p.returncode:
         raise Erro('O Blender nao instalou neste ambiente: ' + (p.stdout + p.stderr)[-500:])
 
 
-def _rodar(d, quadros, destino, prazo, contar):
-    """Desenha os quadros que faltam. Devolve falso se o prazo acabou antes."""
+def _rodar(d, quadros, destino):
+    """Desenha os quadros que faltam."""
     destino.mkdir(parents=True, exist_ok=True)
     pedido = destino / 'pedido.json'
-    pedido.write_text(json.dumps({**d, 'quadros': quadros, 'saida': str(destino)}))
+    pedido.write_text(json.dumps({**d, 'quadros': quadros, 'saida': str(destino), 'vigiar': True}))
     # O codigo da cena roda sem as variaveis do ambiente: ele so' precisa desenhar.
     limpo = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TMPDIR') if k in os.environ}
     p = subprocess.Popen([str(BLENDER), str(Path(__file__).parent / 'estudio3d.py'), str(pedido)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=limpo, cwd=destino)
-    fim, inteiro, ultimas = False, False, []
+    inteiro, ultimas = False, []
     try:
         for x in p.stdout:
-            if x.startswith('QUADRO'):
-                contar()
-                if time.time() > prazo:
-                    fim = True
-                    break
-            elif x.startswith('FALHA'):
+            if x.startswith('FALHA'):
                 raise Erro(x[6:].strip())
-            else:
+            if not x.startswith('QUADRO'):
                 ultimas = [*ultimas[-12:], x.rstrip()]
-        inteiro = not fim
-    finally:  # Prazo, erro ou Ctrl+C: o Blender nao pode ficar rodando sozinho.
+        inteiro = True
+    finally:  # Erro ou Ctrl+C: o Blender nao pode ficar rodando sozinho.
         if not inteiro:
             p.kill()
         p.stdout.close()
         p.wait()
-    if not fim and p.returncode:
+    if p.returncode:
         raise Erro('o Blender parou: ' + ' | '.join(u for u in ultimas if u)[-400:])
-    return not fim
 
 
-def preparar(r, linha, avisar=print, prazo=None, so=None, momentos=None):
-    """Garante os quadros de todas as cenas 3D e devolve a receita com o lugar de cada uma. Com `momentos`, faz so' um rascunho deles."""
-    tres = [i for i, c in enumerate(r['cenas']) if c['visual']['tipo'] == 'cena3d' and (so is None or i in so)]
-    if not tres:
-        return r
-    pc = remoto.situacao() if not momentos else None
-    if not pc:
-        instalar(avisar)
-    r = {**r, 'cenas': [{**c, 'visual': dict(c['visual'])} for c in r['cenas']]}
-    planos = []
-    for i in tres:
-        d = _dados(r, r['cenas'][i], linha[i], bool(momentos))
+def planejar(r, linha, so=None, momentos=None):
+    """A receita com o lugar dos quadros de cada cena 3D, e o que desenhar: (cena, dados, total, quadros pedidos, pasta)."""
+    planos, r = [], {**r, 'cenas': [{**c, 'visual': dict(c['visual'])} for c in r['cenas']]}
+    for i, c in enumerate(r['cenas']):
+        if c['visual']['tipo'] != 'cena3d' or (so is not None and i not in so):
+            continue
+        d = _dados(r, c, linha[i], bool(momentos))
         n = max(1, math.ceil(linha[i]['dur'] * d['fps']))
-        if not momentos:  # Cena que o PC ja' entregou vale mesmo que ele tenha sido desligado depois.
-            melhor = _dados(r, r['cenas'][i], linha[i], False, True)
-            if (pc and pc['placa']) or all((pasta(melhor) / a).exists() for a in ('meta.json', f'{n - 1:05}.jpg')):
-                d = melhor
-        quais = sorted({min(n - 1, int(linha[i]['dur'] * m * d['fps'])) for m in momentos}) if momentos else list(range(n))
         p = pasta(d)
-        r['cenas'][i]['visual']['_quadros'] = str(p)
-        r['cenas'][i]['visual']['_fps'] = d['fps']
-        faltam = [q for q in quais if not (p / f'{q:05}.jpg').exists()]
-        if faltam or not (p / 'meta.json').exists():
-            planos.append((i, d, faltam or quais[:1], p))
-    if pc and planos:
-        sobram = remoto.desenhar([(i, d, max(1, math.ceil(linha[i]['dur'] * d['fps'])), p) for i, d, _, p in planos], avisar, prazo or math.inf, Falta)
-        planos = []
-        if sobram:
-            instalar(avisar)
-        for i, *_ in sobram:  # Na nuvem, no tamanho que cabe no tempo dela.
-            d = _dados(r, r['cenas'][i], linha[i], False)
-            p = pasta(d)
-            r['cenas'][i]['visual']['_quadros'] = str(p)
-            planos.append((i, d, [q for q in range(max(1, math.ceil(linha[i]['dur'] * d['fps']))) if not (p / f'{q:05}.jpg').exists()] or [0], p))
-    total, estado = sum(len(x[2]) for x in planos), {'feitos': 0, 'inicio': time.time(), 'aviso': time.time()}
+        c['visual'].update(_quadros=str(p), _fps=d['fps'])
+        planos.append((i, d, n, sorted({min(n - 1, int(linha[i]['dur'] * m * d['fps'])) for m in momentos}) if momentos else list(range(n)), p))
+    return r, planos
 
-    def contar():
-        estado['feitos'] += 1
-        if not momentos and time.time() - estado['aviso'] > 45:
-            estado['aviso'] = time.time()
-            falta = (time.time() - estado['inicio']) / estado['feitos'] * (total - estado['feitos'])
-            avisar(f'3D: {estado["feitos"]} de {total} quadros, faltam uns {max(1, round(falta / 60))} min.')
-    for i, d, faltam, p in planos:
-        try:
-            pronto = _rodar(d, faltam, p, prazo or math.inf, contar)
-        except Erro as e:
-            raise Erro(f'cena {i + 1}: {e}') from None
-        if not pronto:
-            falta = (time.time() - estado['inicio']) / max(1, estado['feitos']) * (total - estado['feitos'])
-            raise Falta(f'{estado["feitos"]} quadros 3D prontos agora, faltam {total - estado["feitos"]}: cerca de {max(1, round(falta / 60))} min.')
+
+def desenhar(plano):
+    """Garante os quadros de uma cena."""
+    i, d, n, quais, p = plano
+    faltam = [q for q in quais if not (p / f'{q:05}.jpg').exists()]
+    if not faltam and (p / 'meta.json').exists():
+        return
+    try:
+        if desenhista and len(quais) == n:
+            desenhista(i, d, n, p)
+        else:
+            _rodar(d, faltam or quais[:1], p)
+    except Erro as e:
+        raise Erro(f'cena {i + 1}: {e}') from None
+
+
+def preparar(r, linha, avisar=print, so=None, momentos=None):
+    """Garante os quadros de todas as cenas 3D e devolve a receita com o lugar de cada uma. Com `momentos`, faz so' um rascunho deles."""
+    r, planos = planejar(r, linha, so, momentos)
+    if planos and not desenhista:
+        instalar(avisar)
+    for p in planos:
+        desenhar(p)
     return r
+
+
+def esvaziar(p):
+    """A cena ja' virou video: guarda so' o ultimo quadro, que a transicao para a proxima usa. Um video longo passa de 10 GB em imagens."""
+    for a in sorted(Path(p).glob('[0-9]*.jpg'))[:-1]:
+        a.unlink(missing_ok=True)
 
 
 class Tela3D:

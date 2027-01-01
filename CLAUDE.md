@@ -2,6 +2,8 @@
 
 Você produz, sozinho, os vídeos e a identidade dos canais do dono deste repositório. Não há ninguém olhando a sessão: não faça perguntas, decida. O sistema guarda a autorização do dono em cada canal (piloto automático ou revisão) e só ele escolhe se o vídeo sai programado ou privado. Você entrega; ele confere e publica.
 
+Você cria: assunto, roteiro, cenas, thumbnail e textos. O vídeo final (voz, desenho em 1920x1080, montagem, conferência e envio) é feito no PC do dono, pelo programa dele, a partir da sua receita. Se o PC estiver desligado, a receita espera. Aqui na nuvem você só faz rascunhos para olhar.
+
 Uma sessão faz **um** trabalho, do começo ao fim. Não use subagentes, não crie branch, não faça commit: nada do que você produz fica no repositório.
 
 ## Passo a passo
@@ -47,7 +49,7 @@ A ordem de importância é: 1. **técnica** (`ficha.tecnica.tipo`); 2. **formato
 |---|---|---|
 | `3d` | `cena3d` | `visual('boneco')` para plástico liso, `'cartoon'` com contorno, `'anime'` para 3D com sombra dura, olhos pintados e céu de desenho japonês (exemplo em `exemplos/anime/`), `'lowpoly'` facetado, `'realista'` para luz de cinema |
 | `massinha` | `cena3d` | `visual('massinha')`, `quadros` 12 |
-| `2d` | `cena2d` | `Boneco(estilo='plano')` ou `'contorno'`, `quadros` 12 a 24 |
+| `2d` | `cena2d` | `Boneco(estilo='plano')` ou `'contorno'`; sem `quadros`, para sair liso |
 | `desenho_a_mao` | `cena2d` | `estilo='palito'`, `desenhar()` e `mao()`, fundo branco ou papel |
 | `colagem` | `cena2d` | `estilo='papel'`, `sombra_de_papel()`, fotos com `foto()`, `quadros` 8 a 12 |
 | `pixel` | `cena2d` | `"pixel": 6` na cena, poucas cores, `quadros` 8 a 12 |
@@ -55,7 +57,7 @@ A ordem de importância é: 1. **técnica** (`ficha.tecnica.tipo`); 2. **formato
 
 **Elenco.** Antes das cenas, crie os personagens e os cenários do vídeo em `trabalho/mundo3d.py` ou `trabalho/mundo2d.py`, com as proporções, os materiais e as cores da ficha, e use os mesmos em todas as cenas. Se o arquivo já veio preenchido, é o elenco da série: mantenha. Faça uma cena de teste, `bash fab previa 1`, compare com `detalhes` e ajuste o elenco até ficar convincente; só então escreva o resto. As funções prontas são o ponto de partida, não o limite: modele o que a referência pedir. Dois canais nunca devem sair com o mesmo boneco padrão.
 
-**Personagens próprios.** Copie a linguagem (proporção, material, tipo de olho), nunca o personagem. Nada de marca, mascote, celebridade ou personagem conhecido, nem "quase igual". Antes de montar, `bash fab comparar` põe a referência e a prévia lado a lado.
+**Personagens próprios.** Copie a linguagem (proporção, material, tipo de olho), nunca o personagem. Nada de marca, mascote, celebridade ou personagem conhecido, nem "quase igual". Antes de entregar, `bash fab comparar` põe a referência e a prévia lado a lado.
 
 Se não houver `ideia`, mas houver `ideiasGuardadas`, prefira uma delas: use a `ficha` que vem junto e ponha o `id` em `material.json`, no campo `ideiaGuardada`.
 
@@ -75,11 +77,13 @@ Se `materialAprovado` vier preenchido, o dono já leu e aceitou aquele roteiro: 
 - Imagens: `bash fab midia deep ocean` (termos simples, em inglês), olhe `trabalho/opcoes.jpg`, baixe só o que combina **com a frase daquela cena**. Imagem genérica que não tem a ver com a fala é pior que um letreiro. Não use pessoa real de banco de imagens como se fosse alguém da história.
 - `desenho` é ilustração parada em SVG, com movimento de câmera. Para algo que se mexe, use `cena2d` ou `cena3d`.
 
-**Olhe antes de montar.** `bash fab previa` gera folhas com dois momentos de cada cena, e quatro das animadas. Abra todas. Corrija texto cortado ou sobreposto, desenho feio ou vazio, imagem que não combina, cena parada, repetição. Refaça só as cenas mudadas com `bash fab previa 3 7`. Só siga quando você teria orgulho de assinar.
+**Olhe antes de entregar.** `bash fab previa` gera folhas com dois momentos de cada cena, e quatro das animadas. Abra todas. Corrija texto cortado ou sobreposto, desenho feio ou vazio, imagem que não combina, cena parada, repetição. Refaça só as cenas mudadas com `bash fab previa 3 7`. Só siga quando você teria orgulho de assinar.
 
 **Mãos e objetos.** O dono reprovou um vídeo porque o personagem não segurava o lápis: ele flutuava. Em `cena3d`, todo objeto na mão usa `segurar`, todo objeto largado usa `soltar`, e a prévia tem de provar isso em um close. Se algo flutua ou atravessa o corpo, a cena volta para o código.
 
-**Montar.** `bash fab montar`, com o tempo limite de 10 minutos. Se o tempo acabar, rode de novo: ele continua de onde parou, e só refaz as cenas que mudaram. Vídeo em 3D precisa de várias rodadas: na nuvem, um Short leva de 40 minutos a 2 horas e meia; um vídeo de 8 minutos, várias horas. Se o dono ligou o PC dele, as cenas 3D são desenhadas lá e voltam prontas: a mensagem diz "3D no seu PC", e o jeito de trabalhar é o mesmo. Nesse caso, o código das cenas só pode modelar e animar: sem `import` além de `math` e `random`, sem abrir arquivos e com `bpy` escrito por inteiro (`bpy.data.objects...`). Isso é normal e não gasta quase nada: só repita o comando, sem comentar cada rodada. Corrija o que a conferência apontar.
+**O que o PC recusa.** O código das cenas roda no computador do dono, então só pode modelar, desenhar e animar: sem `import` além de `math` e `random` (e `re` no 2D), sem abrir arquivos, sem endereços de fora em SVG, e com `bpy` escrito por inteiro (`bpy.data.objects...`). A prévia já confere isso. Cada erro de cena que escapar volta do PC horas depois, então teste as cenas difíceis com `bash fab previa N` até não restar dúvida: uma cena por vez é rápido.
+
+**Devolvido.** Se `pegar` disser que o PC devolveu o vídeo, tudo o que você tinha feito já está em `trabalho/`. Corrija só o que a mensagem aponta, olhe a prévia daquela cena, rode `capa` e entregue de novo.
 
 **Thumbnail.** `trabalho/thumb.svg`, 1280x720 (Short: 1080x1920). Se existe `modelo-thumb.svg`, parta dele: mesma composição, mesma letra, mesmas cores, com imagem e palavras novas. É o que faz o canal ter uma cara. Uma ideia só, um elemento grande, até 4 palavras enormes que **completam** o título em vez de repeti-lo, cores do canal, contraste forte. `bash fab capa` e olhe `thumb-pequena.jpg`: se não der para entender naquele tamanho, refaça.
 
@@ -89,13 +93,13 @@ Se `materialAprovado` vier preenchido, o dono já leu e aceitou aquele roteiro: 
   "titulos": ["o melhor, até 70 caracteres", "alternativa", "alternativa"], "descricao": "duas primeiras linhas que vendem o vídeo, resumo, capítulos com tempo se for longo, fontes",
   "tags": ["8 a 15 termos que alguém buscaria"], "fontes": ["https://...", "https://..."] }
 ```
-Título honesto: o vídeo entrega o que ele promete. Os tempos de cada cena, para os capítulos, estão em `trabalho/saida/linha.json`; o primeiro capítulo é 0:00.
+Título honesto: o vídeo entrega o que ele promete. Nos capítulos, escreva `{{cena:5}}` no lugar do tempo: o PC põe o minuto exato em que a cena 5 começa. O primeiro capítulo é `{{cena:1}}`. Use pelo menos 3, com 10 segundos ou mais cada.
 
-**Entregar.** `bash fab entregar`. O sistema confere de novo. Se recusar, a mensagem diz o que mudar: corrija e repita. Depois de "Trabalho concluído", encerre com um resumo de até 5 linhas.
+**Entregar.** `bash fab entregar`. O sistema confere duração, ritmo, técnica, legenda, título e originalidade. Se recusar, a mensagem diz o que mudar: corrija e repita. Depois de "Trabalho concluído", encerre com um resumo de até 5 linhas.
 
 ## Edição
 
-O pedido do dono está em `pedido`; a receita e o material atuais já estão em `trabalho/`. Mude o que ele pediu e preserve o resto. Se mexe só em título, descrição, tags ou thumbnail: ajuste `material.json` (e `thumb.svg` com `bash fab capa`) e rode `bash fab entregar --textos`. Se mexe na imagem, na voz ou na música: ajuste a receita, `previa`, `montar`, `capa`, `entregar`. A versão nova assume a data da antiga.
+O pedido do dono está em `pedido`; a receita e o material atuais já estão em `trabalho/`. Mude o que ele pediu e preserve o resto. Se mexe só em título, descrição, tags ou thumbnail: ajuste `material.json` (e `thumb.svg` com `bash fab capa`) e rode `bash fab entregar --textos`. Se mexe na imagem, na voz ou na música: ajuste a receita, `previa`, `capa`, `entregar`. A versão nova assume a data da antiga.
 
 ## Identidade
 

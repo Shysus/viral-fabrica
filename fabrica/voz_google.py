@@ -13,7 +13,7 @@ import wave
 import numpy as np
 
 from . import sistema
-from .base import Erro, TRABALHO, ffmpeg
+from .base import Depois, Erro, NO_PC, TRABALHO, ffmpeg
 from .voz import JUNTA, TAXA_DA_VOZ, falar, separar, vozes_de
 
 #: nome -> (f ou m, jeito)
@@ -94,7 +94,7 @@ def preparar(r, avisar=print):
         blocos.append((voz, direcao, atual))
     inicio = time.monotonic()
     for i, (voz, direcao, pedidos) in enumerate(blocos, 1):
-        if time.monotonic() - inicio > PRAZO:
+        if not NO_PC and time.monotonic() - inicio > PRAZO:
             raise Erro(f'A narracao do Google esta no bloco {i} de {len(blocos)}. O que ja foi feito esta guardado: rode o mesmo comando de novo.')
         avisar(f'Narracao do Google: bloco {i} de {len(blocos)}.')
         try:
@@ -104,7 +104,9 @@ def preparar(r, avisar=print):
             if getattr(e, 'codigo', '') == 'trabalho_encerrado':
                 raise
             if dados.get('semCota') == 'esperar':
-                raise Erro('A cota de voz do Google acabou por hoje e o dono pediu para esperar, em vez de trocar a voz. Rode: bash fab falhar "A cota de voz do Google acabou. Tente de novo amanha ou troque a chave em Ajustes."') from None
+                raise Depois('A cota de voz do Google acabou por hoje, e você pediu para esperar em vez de trocar a voz.', 120) from None
+            if NO_PC and getattr(e, 'codigo', None) is None:  # Sem internet: esperar e' melhor que trocar a voz do video.
+                raise Depois('Sem internet para gravar a narração.', 5) from None
             (TRABALHO / 'voz' / RESERVA).write_text(json.dumps({'motivo': motivo}, ensure_ascii=False))
             avisar(f'A voz do Google nao veio ({motivo}). Este video segue inteiro com a voz da fabrica. Conte isso ao dono no resumo final.')
             return

@@ -117,6 +117,9 @@ def retangulo(w, h, tinta, alfa=255, raio=0):
     return rgba_para_camada(np.asarray(im))
 
 
+FORA = re.compile(r'''<!ENTITY|(?:href|src)\s*=(?!\s*["']\s*(?:#|data:image/))|url\((?!\s*["']?\s*#)|@import''', re.I)
+
+
 def svg(codigo, largura, altura, midias=None):
     """Transforma um SVG em imagem. {{midia:ID}} vira a foto baixada com aquele codigo."""
     import resvg_py
@@ -129,6 +132,9 @@ def svg(codigo, largura, altura, midias=None):
         ok, b = cv2.imencode('.jpg', midias[m[1]], [cv2.IMWRITE_JPEG_QUALITY, 90])
         return 'data:image/jpeg;base64,' + base64.b64encode(b).decode()
     codigo = re.sub(r'\{\{midia:(\w+)\}\}', trocar, codigo)
+    # So' imagens que vem dentro do proprio desenho: ele nao abre arquivos da maquina.
+    if FORA.search(codigo):
+        raise Erro('O SVG aponta para um arquivo de fora. Use {{midia:ID}} ou desenhe a forma.')
     try:
         png = resvg_py.svg_to_bytes(svg_string=codigo, width=int(largura), height=int(altura), font_dirs=[str(FONTES)], skip_system_fonts=False, sans_serif_family='Archivo', serif_family='Playfair Display')
     except Exception as e:

@@ -538,13 +538,23 @@ def balao(x, y, frase, tam=52, cor='#ffffff', letra='#1B1522', ponta_=(0, 120), 
 def _abrir(dados, codigos):
     """Uma copia deste modulo para cada cena, para uma nao mexer na outra."""
     import types
+    from types import SimpleNamespace
+
+    from . import seguro
     m = types.ModuleType('estudio2d_cena')
     exec(compile(_FONTE, 'estudio2d', 'exec'), m.__dict__)  # noqa: S102
     m.__dict__.update({k: dados[k] for k in ('dur', 'fps', 'W', 'H', 'palavras', 'cores')}, _boca=dados['boca'])
+    # A cena so' alcanca o que serve para desenhar: nada de arquivos, rede ou outras bibliotecas.
+    livres = SimpleNamespace(**{k: getattr(re, k) for k in ('sub', 'findall', 'finditer', 'match', 'search', 'fullmatch', 'split', 'escape', 'compile', 'I', 'S', 'M')})
+    cena = {k: v for k, v in m.__dict__.items() if not k.startswith('_') and k != 'unicodedata'}
+    cena.update(seguro.BIBLIOTECAS, re=livres, __name__='cena', __builtins__=seguro.basicos({'re': livres}))
     for nome, codigo in codigos:
-        exec(compile(codigo, nome, 'exec'), m.__dict__)  # noqa: S102 - o codigo e' da propria receita
-    if not callable(m.__dict__.get('quadro')):
+        if erros := seguro.conferir(codigo, nome, ('re',)):
+            raise ValueError('; '.join(erros[:8]))
+        exec(compile(codigo, nome, 'exec'), cena)  # noqa: S102 - o codigo e' da propria receita
+    if not callable(cena.get('quadro')):
         raise ValueError('a cena 2D precisa definir quadro(t), que devolve o SVG daquele instante')
+    m.quadro, m.camera = cena['quadro'], cena.get('camera')
     return m
 
 

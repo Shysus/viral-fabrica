@@ -4,13 +4,12 @@ import json
 import re
 import shutil
 import sys
-import time
 import urllib.parse
 
 import cv2
 import numpy as np
 
-from . import animacao, conferencia, legendas, montagem, receita, sistema, voz_google
+from . import montagem, receita, seguro, sistema, voz_google
 from .base import Erro, TAMANHOS, TRABALHO, ffmpeg
 from .cenas import arquivo_de
 from .desenho import svg
@@ -105,7 +104,14 @@ def pegar(_):
         (TRABALHO / 'modelo-thumb.svg').write_text(modelo)
         cv2.imwrite(str(TRABALHO / 'modelo-thumb.jpg'), _chapa(svg(modelo, 1280, 720)))
     ficha = t.get('ficha')
-    if t['tipo'] == 'edicao':
+    volta = t.get('devolvido')
+    if volta:  # O PC achou um erro: corrige-se o que ja' estava pronto, sem comecar de novo.
+        p = volta['pacote']
+        t['receita'] = p['receita']
+        (TRABALHO / 'receita.json').write_text(json.dumps(receita.separar(json.loads(json.dumps(p['receita']))), ensure_ascii=False, indent=1))
+        (TRABALHO / 'material.json').write_text(json.dumps(p['material'], ensure_ascii=False, indent=1))
+        (TRABALHO / 'thumb.svg').write_text(p['thumb'])
+    elif t['tipo'] == 'edicao':
         (TRABALHO / 'receita.json').write_text(json.dumps(receita.separar(json.loads(json.dumps(t['receita']))), ensure_ascii=False, indent=1))
         (TRABALHO / 'material.json').write_text(json.dumps({k: v for k, v in t['material'].items() if k not in ('narracao', 'cenas', 'roteiro')}, ensure_ascii=False, indent=1))
     if t.get('partes'):
@@ -116,6 +122,8 @@ def pegar(_):
                 (TRABALHO / f'atual-{nome}.svg').write_text(arte)
                 q = svg(arte, w, h)
                 cv2.imwrite(str(TRABALHO / f'atual-{nome}.jpg'), cv2.resize((q[..., :3] * (q[..., 3:] / 255.)).astype(np.uint8), (min(w, 1280), min(w, 1280) * h // w), interpolation=cv2.INTER_AREA))
+    if volta:
+        print(f'ATENCAO: este video ja foi feito e o PC do dono o devolveu. Tudo esta em {TRABALHO}. Corrija so isto, confira com a previa e entregue de novo:\n{volta["erro"]}\n')
     print(f'''Trabalho: {t["tipo"]} para o canal {c["nome"]}
 Nicho: {c["nicho"]} | Idioma: {c["idioma"]} | Pais: {c["pais"]} | Publico: {c.get("publico") or "nao informado"} | Tom: {c.get("tom") or "nao informado"}
 Formato: {t["formato"]}{"" if t["formato"] == "short" else f", cerca de {t['minutos']} minutos"}
@@ -204,18 +212,27 @@ def usadas(r):
 
 def previa(a):
     r = receita.ler()
+    so_desenham(r)
     folhas, linha = montagem.previa(r, [n - 1 for n in a.cenas] or None)
     total = linha[-1]['inicio'] + linha[-1]['dur']
     print(f'Duracao: {total:.0f} s ({total / 60:.1f} min), {len(linha)} cenas.')
     print('Olhe cada folha e corrija a receita antes de montar: ' + ', '.join(str(f) for f in folhas))
 
 
-def capa(_):
+def so_desenham(r):
+    """As cenas vao rodar no PC do dono, que so' aceita codigo que modela e anima."""
+    erros = [e for m, tipo in (('mundo3d', 'cena3d'), ('mundo2d', 'cena2d')) for e in seguro.conferir(r.get(m) or '', m, ('re',) if tipo == 'cena2d' else ())]
+    erros += [e for i, c in enumerate(r['cenas'], 1) if c['visual'].get('codigo') for e in seguro.conferir(c['visual']['codigo'], f'cena {i}', ('re',) if c['visual']['tipo'] == 'cena2d' else ())]
+    if erros:
+        raise Erro('O codigo das cenas so pode desenhar e animar:\n- ' + '\n- '.join(erros[:20]))
+
+
+def capa(formato):
     """thumb.svg vira a thumbnail. {{midia:ID}} poe uma foto baixada; quadro:NN.N pega um instante do video."""
     a = TRABALHO / 'thumb.svg'
     if not a.exists():
         raise Erro(f'Escreva a thumbnail em {a}: SVG de 1280x720 (ou 1080x1920 no Short).')
-    W, H = (1280, 720) if receita.ler()['formato'] == 'longo' else (1080, 1920)
+    W, H = (1280, 720) if formato == 'longo' else (1080, 1920)
     codigo = a.read_text()
     fotos = {}
     for m in re.findall(r'\{\{midia:(\w+)\}\}', codigo):
@@ -306,31 +323,19 @@ def ver(a):
 
 
 def montar(_):
-    r, t = receita.ler(), sistema.ficha()
+    print('O video final e montado no PC do dono, em 1920x1080 e 30 quadros por segundo. Aqui basta: previa, comparar (se houver ficha), capa e entregar.')
+
+
+def voz_certa(r, t):
     escolhida = t['canal']['piloto'].get('voz') if t['tipo'] == 'video' else None
     if escolhida and (voz_google.do_google(escolhida) or escolhida in voz_google.vozes_de(r['idioma'])[1]) and escolhida not in {r['voz'], *(c.get('voz') for c in r['cenas'])}:
         raise Erro(f'O dono escolheu a voz {escolhida} para este video, e a receita usa outra. Troque "voz" na receita.')
-    sistema.etapa('Montando o vídeo', 55)
-    ultimo = [time.time()]
 
-    def avisar(x):
-        print(x, flush=True)
-        if x.startswith('3D') and time.time() - ultimo[0] > 40:  # Mantem o trabalho com esta sessao e mostra o andamento ao dono.
-            ultimo[0] = time.time()
-            sistema.etapa(x[:180], 55)
-    try:
-        # Um comando dura no maximo 10 minutos: para antes, com tudo guardado.
-        video, linha = montagem.montar(r, avisar, semente=t['id'], prazo=time.time() + 510)
-    except animacao.Falta as e:
-        print(f'{e} Rode "bash fab montar" de novo, quantas vezes precisar: ele continua de onde parou.')
-        return
-    if voz_google.reserva():
-        print(f'Atencao: {voz_google.reserva()["motivo"]}. O video inteiro usa a voz da fabrica. Avise o dono.')
-    (TRABALHO / 'saida' / 'legenda.srt').write_text(legendas.srt(linha))
-    f = conferencia.conferir()
-    (TRABALHO / 'saida' / 'ficha.json').write_text(json.dumps(f))
-    print(f'{video}: {f["duracao"]:.0f} s, {f["tamanho"] / 1e6:.0f} MB, {f["volume"]} LUFS.')
-    print('Problemas:\n- ' + '\n- '.join(f['problemas']) if f['problemas'] else 'Conferencia tecnica: tudo certo. Falta a thumbnail (capa) e depois: bash fab entregar')
+
+def creditos(r, thumb=''):
+    """Guarda na receita de onde veio cada imagem: e' por aqui que o PC as baixa de novo."""
+    catalogo = {**{m['id']: m for m in r.get('creditos', [])}, **(ler('catalogo.json', False) or {})}
+    r['creditos'] = [{k: catalogo[i][k] for k in ('id', 'tipo', 'autor', 'pagina', 'arquivo')} for i in sorted({*usadas(r), *re.findall(r'\{\{midia:(\w+)\}\}', thumb)}) if i in catalogo]
 
 
 def _material(r):
@@ -340,6 +345,8 @@ def _material(r):
     hora = lambda s: f'{int(s) // 60}:{int(s) % 60:02}'  # noqa: E731
     m['narracao'] = receita.narracao(r)
     m['cenas'] = [{'tempo': f'{hora(l["inicio"])} a {hora(l["inicio"] + l["dur"])}', 'visual': (c.get('nota') or c['visual']['tipo'])[:1500], 'textoNaTela': str((c.get('texto') or {}).get('texto', '') if isinstance(c.get('texto'), dict) else c.get('texto', ''))[:500], 'som': ', '.join(s['efeito'] for s in c.get('sons', []))} for c, l in zip(r['cenas'], linha)]
+    # O tempo dos capitulos so' e' exato com a narracao final.
+    m['descricao'] = re.sub(r'\{\{cena:(\d+)\}\}', lambda x: hora(linha[min(max(1, int(x[1])), len(linha)) - 1]['inicio']), m.get('descricao', ''))
     a = TRABALHO / 'thumb.svg'
     if a.exists() and '{{midia:' not in a.read_text():
         m['thumbs'] = [{'nome': 'Thumbnail', 'svg': a.read_text()}]
@@ -371,36 +378,23 @@ def entregar(a):
         sistema.pedir('POST', f'{base}/fim', {})
         print('Textos trocados no YouTube. Trabalho concluido.')
         return
-    r, saida = receita.ler(), TRABALHO / 'saida'
-    for f in ('video.mp4', 'ficha.json', 'thumb.jpg'):
-        if not (saida / f).exists():
-            raise Erro(f'Falta {f}. Rode "montar" e "capa" antes.')
-    if (saida / 'video.mp4').stat().st_mtime < (TRABALHO / 'receita.json').stat().st_mtime:
-        raise Erro('A receita mudou depois da montagem. Rode "montar" de novo.')
-    catalogo = {**{m['id']: m for m in r.get('creditos', [])}, **(ler('catalogo.json', False) or {})}
-    r['creditos'] = [{k: catalogo[i][k] for k in ('id', 'tipo', 'autor', 'pagina', 'arquivo')} for i in usadas(r) if i in catalogo]
-    feito = ler('envio.json', False)
-    if not feito:
-        sistema.etapa('Conferindo e abrindo o envio', 80)
-        feito = sistema.pedir('POST', f'{base}/publicacao', {'receita': r, 'ideia': ler('material.json').get('ideiaGuardada'), 'material': _material(r), 'ficha': json.loads((saida / 'ficha.json').read_text()), 'tamanho': (saida / 'video.mp4').stat().st_size, 'comThumb': True}, tentativas=1)
-        (TRABALHO / 'envio.json').write_text(json.dumps(feito))
-    sistema.etapa('Enviando para o YouTube', 85)
-    codigo = sistema.enviar_video(feito['id'], saida / 'video.mp4')
-    avisos = []
-    for nome, caminho, corpo, tipo in (('thumbnail', 'thumb', (saida / 'thumb.jpg').read_bytes(), 'image/jpeg'), ('legenda', 'legenda', (saida / 'legenda.srt').read_bytes(), 'text/plain; charset=utf-8')):
-        try:
-            sistema.pedir('POST', f'/publicacao/{feito["id"]}/{caminho}', bruto=corpo, cabecalhos={'content-type': tipo})
-        except Erro as e:  # O video ja' subiu: a falta da legenda nao desfaz isso.
-            avisos.append(f'{nome}: {e}')
-    if t['tipo'] != 'edicao' or not t['canal']['piloto'].get('estilo'):
-        e = {k: v for k, v in r['estilo'].items() if k not in ('idioma', 'legenda')}
-        sistema.pedir('POST', f'{base}/estilo', {'estilo': {**e, 'voz': r['voz'], 'velocidade': r['velocidade'], 'clima': r['musica']['clima']}})
-    sistema.pedir('POST', f'{base}/fim', {'publicacao': feito['id']})
-    print(f'Video {codigo} no YouTube, ' + (f'programado para {feito["publicarEm"]}.' if feito['publicarEm'] else 'privado, esperando a revisao do dono.') + ' Trabalho concluido.')
-    for x in avisos:
-        print('Aviso, ' + x)
+    r, material, thumb = receita.ler(), ler('material.json'), TRABALHO / 'thumb.svg'
+    if not (TRABALHO / 'saida' / 'thumb.jpg').exists() or not thumb.exists() or (TRABALHO / 'saida' / 'thumb.jpg').stat().st_mtime < thumb.stat().st_mtime:
+        raise Erro('Falta conferir a thumbnail. Rode "capa" antes e olhe o resultado.')
+    if not any((TRABALHO / 'previa').glob('folha-*.jpg')):
+        raise Erro('Falta olhar o video. Rode "previa" antes.')
+    voz_certa(r, t)
+    so_desenham(r)
+    creditos(r, thumb.read_text())
+    linha = montagem.tempos(r)
+    duracao = linha[-1]['inicio'] + linha[-1]['dur']
+    sistema.etapa('Conferindo a receita', 45)
+    sistema.pedir('POST', f'{base}/pacote', {'formato': PACOTE, 'receita': r, 'material': {**material, 'narracao': receita.narracao(r)}, 'ideia': material.get('ideiaGuardada'), 'thumb': thumb.read_text(), 'duracao': round(duracao, 2)}, tentativas=2)
+    print(f'Receita aceita: {duracao:.0f} s. O PC do dono grava a voz, desenha, monta e envia; se ele estiver desligado, o video espera. Trabalho concluido.')
 
 
+#: Muda quando o programa do PC precisa ser atualizado para entender a receita.
+PACOTE = 1
 PARTE = {'logo': 'foto', 'marcaDagua': 'marca', 'banner': 'banner', 'modeloDeThumb': 'thumb'}
 PECAS = {'logo': (800, 800), 'marcaDagua': (800, 800), 'banner': (2560, 1440), 'modeloDeThumb': (1280, 720)}
 
@@ -468,9 +462,9 @@ def main():
     x.add_argument('peca', choices=list(PECAS))
     x.set_defaults(f=ver)
     s.add_parser('comparar', help='compara a receita com a ficha de edicao').set_defaults(f=comparar)
-    s.add_parser('montar', help='monta o video inteiro').set_defaults(f=montar)
-    s.add_parser('capa', help='gera a thumbnail').set_defaults(f=capa)
-    x = s.add_parser('entregar', help='envia para o YouTube pelo sistema')
+    s.add_parser('montar', help='explica onde o video final e montado').set_defaults(f=montar)
+    s.add_parser('capa', help='gera a thumbnail').set_defaults(f=lambda _: capa(receita.ler()['formato']))
+    x = s.add_parser('entregar', help='entrega o trabalho')
     x.add_argument('--textos', action='store_true')
     x.set_defaults(f=entregar)
     x = s.add_parser('falhar', help='desiste e explica o motivo ao dono')
